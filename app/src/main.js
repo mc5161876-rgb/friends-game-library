@@ -34,7 +34,7 @@ let update = null // null, 'install' (Windows, downloaded) or 'download' (Mac)
 const openLink = (url) => isHttps(url) && shell.openExternal(url)
 
 function view() {
-  const { games, people, news, ready } = library.state
+  const { games, news, ready } = library.state
   return {
     games: Object.entries(games).map(([slug, game]) => ({
       slug,
@@ -46,7 +46,8 @@ function view() {
       downloaded: Boolean(ready[slug]),
       size: Object.values(game.files).reduce((sum, file) => sum + file.size, 0),
     })),
-    people,
+    people: library.people(),
+    me: library.me(),
     news,
     problem,
     loading: Boolean(refreshing),
@@ -66,6 +67,21 @@ function refresh() {
     })
   show()
   return refreshing
+}
+
+// After someone shares their name on GitHub, look for it when they come back. New issues can take a moment to show up.
+const LOOK_AGAIN = [0, 4_000, 15_000]
+let looking = false
+async function lookForName() {
+  if (looking || library.me().status !== 'unsent') return
+  looking = true
+  for (const wait of LOOK_AGAIN) {
+    await new Promise((done) => setTimeout(done, wait))
+    await library.readActivity().then(() => library.save()).catch(() => {})
+    show()
+    if (library.me().status !== 'unsent') break
+  }
+  looking = false
 }
 
 async function play(slug) {
@@ -116,12 +132,20 @@ async function play(slug) {
     window.setFullScreen(!window.isFullScreen())
   })
 
+  // A server that is off still sends a page, such as "This service has been suspended". The status says it isn't the game.
+  let status = 200
+  window.webContents.on('did-navigate', (_event, _url, code) => (status = code))
   try {
     await window.loadURL(start)
   } catch {
     if (window.isDestroyed()) return
     window.destroy()
     throw new Error(game.url ? "This game is online and didn't answer. Check your internet and try again." : "The game didn't open. Try again.")
+  }
+  if (status >= 400) {
+    if (!window.isDestroyed()) window.destroy()
+    const owner = library.people()[game.owner.toLowerCase()]?.name ?? game.owner
+    throw new Error(`${game.title}'s server is offline. It may be waking up, so try again in a minute. If it stays offline, ${owner} needs to turn it back on.`)
   }
   if (!window.isDestroyed()) window.show()
 }
@@ -139,6 +163,7 @@ function openHome() {
   home.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   home.webContents.on('will-navigate', (event) => event.preventDefault())
   home.loadFile(join(here, '../ui/index.html'))
+  home.on('focus', lookForName)
   home.on('closed', () => (home = null))
 }
 
@@ -166,6 +191,20 @@ answer('play', async (slug) => {
   }
 })
 answer('open-link', (url) => void openLink(url))
+answer('share-name', async (name, color) => {
+  try {
+    openLink(name === undefined ? library.sharePage() : await library.setName(name, color))
+    return null
+  } catch (error) {
+    return error.message
+  } finally {
+    show()
+  }
+})
+answer('skip-name', async () => {
+  await library.skipName()
+  show()
+})
 answer('update', () => (update === 'install' ? autoUpdater.quitAndInstall() : openLink(RELEASES)))
 
 if (!app.requestSingleInstanceLock()) app.quit()

@@ -16,6 +16,10 @@ Nothing you do here can break someone's game. Every change waits for the game's 
 
 The order is always the same: make a **branch**, **commit** your changes, open a **pull request**, get a **review**, then **merge**.
 
+## Add your name
+
+The app asks for your first name or a nickname the first time you open it. It opens a GitHub page with everything filled in, and you press **Create**. Your name is public there. To change it, click your name at the top of the app.
+
 ## Add your game
 
 1. Make a new folder inside `games`. Use lowercase letters and dashes, like `space-frogs`.

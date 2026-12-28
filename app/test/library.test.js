@@ -11,7 +11,7 @@ import { sendGameFile } from '../src/serve.js'
 const hash = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex')
 const card = (extra) => JSON.stringify({ title: 'Frogs', owner: 'sam', description: 'Hop.', cover: 'cover.png', start: 'index.html', ...extra })
 
-let server, base, repo, offline, requests
+let server, base, repo, offline, requests, issues
 const setRepo = (commit, files) => (repo = { commit, files })
 
 before(async () => {
@@ -20,7 +20,7 @@ before(async () => {
     if (offline) return request.socket.destroy()
     const send = (data) => response.end(typeof data === 'string' ? data : JSON.stringify(data))
     if (request.url === '/repos/me/lib/commits/main') return send({ sha: repo.commit })
-    if (request.url.startsWith('/repos/me/lib/pulls')) return send([])
+    if (request.url.startsWith('/repos/me/lib/issues')) return send(issues)
     if (request.url.startsWith('/repos/me/lib/git/trees/'))
       return send({ tree: Object.entries(repo.files).map(([path, text]) => ({ path, type: 'blob', mode: '100644', sha: hash(text), size: text.length })) })
     const path = decodeURIComponent(request.url).split('/').slice(4).join('/')
@@ -35,6 +35,7 @@ after(() => server.close())
 
 async function openLibrary(folder) {
   requests = []
+  issues = []
   offline = false
   const library = new Library({ folder: folder ?? (await mkdtemp(join(tmpdir(), 'library-'))), api: base, raw: base, repo: 'me/lib' })
   await library.open()
@@ -80,13 +81,37 @@ test('still plays offline, even when an update is only half known', async () => 
   assert.equal(again.state.games.frogs.title, 'Frogs')
 })
 
-test('reads profiles and ignores broken ones', async () => {
+const profile = (number, login, name, extra) => ({ number, title: 'My profile', state: 'open', user: { login }, author_association: 'COLLABORATOR', body: `Name: ${name}\r\nColor: plum\r\nApp code: c${number}\r\n`, ...extra })
+
+test('shows only names that invited people gave themselves', async () => {
   const library = await openLibrary()
-  setRepo('a1', { ...frogs, 'people/Sam-1.json': '{"name":" Sam ","color":"plum"}', 'people/bad.json': '{', 'people/README.md': 'x', 'people/deep/x.json': '{"name":"No"}' })
+  setRepo('a1', frogs)
+  issues = [
+    profile(9, 'Sam-1', 'Sammy'), profile(4, 'sam-1', 'Old name'), profile(5, 'stranger', 'Hi', { author_association: 'NONE' }), profile(6, 'gone', 'Bye', { state: 'closed' }),
+    profile(7, 'chatty', 'Chatty', { title: 'A bug' }), profile(8, 'long', 'a'.repeat(21)), profile(3, 'pr', 'Pr', { pull_request: {}, created_at: '2026-01-01T00:00:00Z' }),
+  ]
   await library.refresh()
-  assert.deepEqual(library.state.people, { 'sam-1': { login: 'Sam-1', name: 'Sam', color: 'plum' } })
-  assert.deepEqual(readProfile('{"name":"Lee","color":"red;x"}'), { name: 'Lee', color: null })
-  for (const bad of ['{"name":""}', '{"name":5}', `{"name":"${'a'.repeat(21)}"}`, 'null']) assert.equal(readProfile(bad), null)
+  assert.deepEqual(Object.values(library.people()).map(({ login, name, color }) => [login, name, color]), [['Sam-1', 'Sammy', 'plum']])
+  assert.equal(readProfile(profile(1, 'x', 'X', { body: null })), null)
+})
+
+test('follows a name from typing it to everyone seeing it', async () => {
+  const library = await openLibrary()
+  setRepo('a1', frogs)
+  assert.equal(library.me().status, 'new')
+  await assert.rejects(library.setName('  ', 'plum'), /name/)
+  const page = new URL(await library.setName(' Zoë  B&=\n', 'plum'))
+  const body = page.searchParams.get('body')
+  assert.match(body, /^Name: Zoë B&=\nColor: plum\n/)
+  await library.refresh()
+  assert.equal(library.me().status, 'unsent')
+  issues = [profile(1, 'zoe', '', { body, author_association: 'NONE' })]
+  await library.readActivity()
+  assert.equal(library.me().status, 'waiting')
+  issues = [profile(1, 'zoe', '', { body })]
+  await library.readActivity()
+  assert.deepEqual(library.me(), { status: 'shared', name: 'Zoë B&=', color: 'plum', login: 'zoe' })
+  assert.equal((await openLibrary(library.folder)).me().name, 'Zoë B&=')
 })
 
 test('refuses damaged downloads', async () => {
@@ -111,7 +136,7 @@ test('serves odd names, parts of files, and nothing outside the game', async () 
 
 test('turns a pull request into a news post', () => {
   const post = readPost({
-    number: 7, user: { login: 'sam' }, title: 'Title', merged_at: '2026-01-02T00:00:00Z', created_at: '2026-01-01T00:00:00Z', html_url: 'https://github.com/x',
+    number: 7, user: { login: 'sam' }, title: 'Title', pull_request: { merged_at: '2026-01-02T00:00:00Z' }, created_at: '2026-01-01T00:00:00Z', html_url: 'https://github.com/x',
     body: '<!-- hidden -->\r\n## In one sentence\r\n\r\nFrogs can **double jump**.\r\n\r\n## What changed\r\n- New `jump`\r\n## Pictures\r\n![After](https://github.com/a.webp?raw=true)\r\n<img width="3" src="https://github.com/user-attachments/assets/1" />\r\n## Proof it works\r\nPlayed it.\n\n🤖 Generated with [Claude](https://claude.com)',
   })
   assert.equal(post.headline, 'Frogs can double jump.')

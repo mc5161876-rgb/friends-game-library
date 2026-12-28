@@ -144,6 +144,64 @@ function openPerson(person) {
   $('person').showModal()
 }
 
+// The welcome screen asks for a name once, then follows along while it's shared on GitHub.
+let typing = false
+let greeted = false
+function openWelcome(form) {
+  typing = form
+  if (form) {
+    const { name = '', color = MAGNETS[Math.floor(Math.random() * MAGNETS.length)] } = view.me
+    $('name').value = name
+    $('welcome-problem').hidden = true
+    $('colors').replaceChildren(...MAGNETS.map((each) => {
+      const label = make('label', `magnet ${each}`)
+      const radio = make('input')
+      Object.assign(radio, { type: 'radio', name: 'color', value: each, checked: each === color })
+      radio.setAttribute('aria-label', each)
+      label.append(radio, make('span', 'letter'))
+      return label
+    }))
+    drawLetters()
+  }
+  drawWelcome()
+  if (!$('welcome').open) $('welcome').showModal()
+  if (form) $('name').focus()
+}
+
+function drawLetters() {
+  const letter = [...$('name').value.trim()][0]?.toUpperCase() ?? '?'
+  for (const node of document.querySelectorAll('#colors .letter')) node.textContent = letter
+}
+
+function drawWelcome() {
+  const { status, name } = view.me
+  $('welcome-form').hidden = !typing
+  $('welcome-sent').hidden = typing
+  if (typing) return
+  const [title, text] = {
+    unsent: ['One more click', 'GitHub just opened in your browser. Sign in, or make a free account, then press Create. Come back here when you\'re done.'],
+    waiting: [`Got it, ${name}`, 'Your name shows up for everyone once the owner of this library invites you on GitHub. Send them your GitHub name.'],
+    shared: [`You're in, ${name}`, 'Everyone sees your name on your games and pull requests now.'],
+  }[status] ?? ['', '']
+  $('sent-title').textContent = title
+  $('sent-text').textContent = text
+  $('sent-close').textContent = status === 'unsent' ? 'Finish later' : 'Done'
+  $('sent-close').className = status === 'unsent' ? 'quiet' : 'go'
+  $('sent-again').hidden = status !== 'unsent'
+}
+
+function drawMe() {
+  const { status, name, color } = view.me
+  const known = status !== 'new' && status !== 'skipped'
+  $('me').hidden = false
+  $('me').className = known ? 'person' : 'quiet'
+  if (known) {
+    const face = make('span', `magnet ${color}`, [...name][0].toUpperCase())
+    face.setAttribute('aria-hidden', 'true')
+    $('me').replaceChildren(face, make('span', '', status === 'unsent' ? `${name} (not shared yet)` : name))
+  } else $('me').textContent = 'Add your name'
+}
+
 function draw() {
   if (!view) return
   const { games, people, news, problem, loading, update } = view
@@ -160,6 +218,12 @@ function draw() {
     $('people-section').hidden = !everyone.length
     if (!news.length) $('news').append(make('p', 'empty', 'Nothing here yet. When someone changes a game, it shows up here with pictures.'))
   }
+  drawMe()
+  if ($('welcome').open) drawWelcome()
+  else if (view.me.status === 'new' && !greeted) {
+    greeted = true
+    openWelcome(true)
+  }
   $('status').hidden = !problem
   $('status').textContent = problem ? `${problem}${games.length ? ' Showing what you already have.' : ''}` : ''
   $('refresh').textContent = loading ? 'Checking' : 'Check for new stuff'
@@ -170,7 +234,22 @@ function draw() {
 
 $('refresh').onclick = () => window.library.refresh()
 $('update').onclick = () => window.library.update()
-for (const dialog of document.querySelectorAll('dialog'))
+$('me').onclick = () => openWelcome(['new', 'skipped'].includes(view.me.status))
+$('name').oninput = drawLetters
+$('welcome-form').onsubmit = async (event) => {
+  event.preventDefault()
+  const problem = await window.library.shareName($('name').value, new FormData($('welcome-form')).get('color'))
+  $('welcome-problem').hidden = !problem
+  $('welcome-problem').textContent = problem ?? ''
+  if (!problem) openWelcome(false)
+}
+$('skip').onclick = () => $('welcome').close()
+$('sent-close').onclick = () => $('welcome').close()
+$('sent-again').onclick = () => window.library.shareName()
+$('sent-change').onclick = () => openWelcome(true)
+// Closing with "Not now" or Escape means don't ask again. The "Add your name" button stays at the top.
+$('welcome').onclose = () => view.me.status === 'new' && window.library.skipName()
+for (const dialog of document.querySelectorAll('#post, #person'))
   dialog.onclick = (event) => (event.target === dialog || event.target.matches('.close')) && dialog.close()
 window.library.onView((next) => {
   view = next
