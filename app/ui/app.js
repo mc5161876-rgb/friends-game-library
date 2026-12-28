@@ -116,7 +116,117 @@ function openPost(post) {
   if (post.proof) text.push(make('h3', '', 'Proof it works'), ...paragraphs(post.proof))
   $('post-text').replaceChildren(...text)
   $('post-link').onclick = () => window.library.openLink(post.link)
+  $('pull-words').value = ''
+  drawPull((pull = { number: post.number, loading: true }))
+  loadPull()
   $('post').showModal()
+}
+
+// The review part of a pull request's page. It loads after the page opens, because it asks GitHub.
+let pull = null
+let busy = false
+const isMe = (login) => login.toLowerCase() === view.account.login?.toLowerCase()
+const list = (logins) => new Intl.ListFormat('en').format(logins.map((login) => (isMe(login) ? 'you' : nameOf(login))))
+
+async function loadPull(problem) {
+  const { number } = pull
+  const next = await window.library.pull(number)
+  if (pull?.number !== number) return
+  pull = { ...next, number, problem: problem ?? next.problem }
+  drawPull()
+}
+
+function pullStatus() {
+  if (pull.loading) return 'Getting the chat.'
+  if (!pull.sha) return ''
+  if (!pull.open) return 'This pull request is finished.'
+  if (pull.conflict) return "Someone else changed the same part since then, so this can't be merged yet. The author needs to redo it on the newest version."
+  if (pull.checks === 'failed') return "A check found something to fix, so this can't be merged yet. Open it on GitHub to read what."
+  const checks = pull.checks === 'running' ? ' The checks are still running.' : ''
+  if (pull.wantsChanges.length) return `${list(pull.wantsChanges).replace(/^you/, 'You')} asked for changes.${checks}`
+  const waiting = pull.owners.filter((login) => !pull.approved.includes(login))
+  return (waiting.length ? `Waiting for ${list(waiting)} to approve.` : `Approved by ${list(pull.approved)}. Ready to merge.`) + checks
+}
+
+function drawPull() {
+  const { games = [], files = [], more = 0, chat = [], can = {} } = pull
+  $('pull-play').replaceChildren(...games.filter(() => pull.open).map(({ slug, title }) => {
+    const key = `pull-${pull.number}-${slug}`
+    const button = make('button', 'go', playing.get(key) ?? (games.length > 1 ? `Play this version of ${title}` : 'Play this version'))
+    button.dataset.slug = key
+    button.onclick = async () => {
+      if (playing.has(key)) return
+      playing.set(key, 'Opening')
+      drawPull()
+      const { number } = pull
+      const problem = await window.library.playPull(number, pull.sha, slug)
+      playing.delete(key)
+      if (pull?.number !== number) return
+      pull.problem = problem
+      drawPull()
+    }
+    return button
+  }))
+  $('pull-status').textContent = pullStatus()
+  $('pull-files').hidden = !files.length
+  $('pull-files').firstElementChild.textContent = `${files.length + more} ${files.length + more === 1 ? 'file' : 'files'} changed`
+  $('pull-files').lastElementChild.replaceChildren(...files.map((file) => make('li', '', `${file.path} (${file.did})`)), ...(more ? [make('li', '', `and ${more} more`)] : []))
+  $('pull-chat').replaceChildren(...chat.map((item) => {
+    const row = make('li')
+    const said = make('div')
+    said.append(make('p', 'said-by', `${nameOf(item.author)} ${item.did ?? 'said'} (${friendlyTime(item.when).toLowerCase()})`), ...paragraphs(item.text))
+    row.append(magnet(item.author), said)
+    return row
+  }))
+  $('pull-form').hidden = !can.talk
+  $('pull-changes').hidden = !can.review
+  $('pull-approve').hidden = !can.review || pull.approved.some(isMe)
+  $('pull-sign-in').hidden = !pull.sha || !pull.open || Boolean(view.account.login) || !view.account.ready
+  $('pull-problem').hidden = !pull.problem
+  $('pull-problem').textContent = pull.problem ?? ''
+  const merge = make('button', 'go', 'Merge')
+  merge.onclick = () => {
+    const yes = make('button', 'go', 'Yes, merge it')
+    const no = make('button', 'quiet', 'Not yet')
+    yes.onclick = () => act(() => window.library.merge(pull.number, pull.sha))
+    no.onclick = drawPull
+    $('pull-merge').replaceChildren(make('p', '', 'This becomes the version everyone plays.'), yes, no)
+    yes.focus()
+  }
+  $('pull-merge').replaceChildren(...(can.merge ? [merge] : []))
+}
+
+// Does one thing on GitHub, then shows how the pull request looks now. What someone typed stays if it didn't work.
+async function act(work) {
+  if (busy) return
+  busy = true
+  $('pull').setAttribute('aria-busy', 'true')
+  const { number } = pull
+  const problem = await work()
+  if (pull?.number === number) {
+    if (!problem) $('pull-words').value = ''
+    await loadPull(problem)
+  }
+  busy = false
+  $('pull').removeAttribute('aria-busy')
+}
+
+// Signing in shows a short code to type on GitHub. The code arrives with the view.
+async function openSignIn() {
+  if (!$('sign-in').open) $('sign-in').showModal()
+  const problem = await window.library.signIn()
+  if (!$('sign-in').open || problem || !view.account.login) return drawSignIn()
+  $('sign-in').close()
+  if ($('post').open) loadPull()
+}
+
+function drawSignIn() {
+  const { code, problem } = view.account
+  $('sign-in-code').textContent = code ?? (problem ? '' : 'Getting a code')
+  $('sign-in-problem').hidden = !problem
+  $('sign-in-problem').textContent = problem ?? ''
+  $('sign-in-go').textContent = problem ? 'Try again' : 'Copy the code and open GitHub'
+  $('sign-in-go').disabled = !code && !problem
 }
 
 function personButton(person) {
@@ -179,7 +289,7 @@ function drawWelcome() {
   $('welcome-sent').hidden = typing
   if (typing) return
   const [title, text] = {
-    unsent: ['One more click', 'GitHub just opened in your browser. Sign in, or make a free account, then press Create. Come back here when you\'re done.'],
+    unsent: view.account.login ? ['Sharing your name', 'This takes a few seconds.'] : view.account.ready ? ['Sign in to share it', 'Your name goes on the library with your GitHub account, so friends know it is really you.'] : ['One more click', 'GitHub just opened in your browser. Sign in, or make a free account, then press Create. Come back here when you\'re done.'],
     waiting: [`Got it, ${name}`, 'Your name shows up for everyone once the owner of this library invites you on GitHub. Send them your GitHub name.'],
     shared: [`You're in, ${name}`, 'Everyone sees your name on your games and pull requests now.'],
   }[status] ?? ['', '']
@@ -188,6 +298,8 @@ function drawWelcome() {
   $('sent-close').textContent = status === 'unsent' ? 'Finish later' : 'Done'
   $('sent-close').className = status === 'unsent' ? 'quiet' : 'go'
   $('sent-again').hidden = status !== 'unsent'
+  $('sent-again').textContent = view.account.login ? 'Try again' : view.account.ready ? 'Sign in with GitHub' : 'Open GitHub again'
+  $('sign-out').hidden = !view.account.login
 }
 
 function drawMe() {
@@ -224,6 +336,7 @@ function draw() {
     greeted = true
     openWelcome(true)
   }
+  if ($('sign-in').open) drawSignIn()
   $('status').hidden = !problem
   $('status').textContent = problem ? `${problem}${games.length ? ' Showing what you already have.' : ''}` : ''
   $('refresh').textContent = loading ? 'Checking' : 'Check for new stuff'
@@ -241,14 +354,27 @@ $('welcome-form').onsubmit = async (event) => {
   const problem = await window.library.shareName($('name').value, new FormData($('welcome-form')).get('color'))
   $('welcome-problem').hidden = !problem
   $('welcome-problem').textContent = problem ?? ''
-  if (!problem) openWelcome(false)
+  if (problem) return
+  openWelcome(false)
+  if (view.account.ready && !view.account.login) openSignIn()
 }
 $('skip').onclick = () => $('welcome').close()
 $('sent-close').onclick = () => $('welcome').close()
-$('sent-again').onclick = () => window.library.shareName()
+$('sent-again').onclick = () => (view.account.ready && !view.account.login ? openSignIn() : window.library.shareName())
+$('sign-out').onclick = () => window.library.signOut()
 $('sent-change').onclick = () => openWelcome(true)
 // Closing with "Not now" or Escape means don't ask again. The "Add your name" button stays at the top.
 $('welcome').onclose = () => view.me.status === 'new' && window.library.skipName()
+$('sign-in-go').onclick = () => (view.account.problem ? openSignIn() : window.library.signInPage())
+$('sign-in-cancel').onclick = () => $('sign-in').close()
+$('sign-in').onclose = () => !view.account.login && window.library.cancelSignIn()
+$('pull-send').onclick = () => {
+  if ($('pull-words').value.trim()) act(() => window.library.comment(pull.number, $('pull-words').value))
+}
+$('pull-approve').onclick = () => act(() => window.library.review(pull.number, pull.sha, true, $('pull-words').value))
+$('pull-changes').onclick = () => act(() => window.library.review(pull.number, pull.sha, false, $('pull-words').value))
+$('pull-sign-in').onclick = openSignIn
+$('post').onclose = () => (pull = null)
 for (const dialog of document.querySelectorAll('#post, #person'))
   dialog.onclick = (event) => (event.target === dialog || event.target.matches('.close')) && dialog.close()
 window.library.onView((next) => {

@@ -21,7 +21,7 @@ const tree = git('ls-tree', '-r', '-l', commit).toString().trim().split('\n').ma
 const ago = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString()
 const picture = '![After](https://github.com/mc5161876-rgb/friends-game-library/blob/test/picture.webp?raw=true)'
 const pull = (number, login, merged, hours, headline) => ({
-  number, title: headline, user: { login }, state: merged ? 'closed' : 'open', created_at: ago(hours), pull_request: { merged_at: merged ? ago(hours) : null }, html_url: `https://github.com/x/y/pull/${number}`,
+  number, author_association: 'COLLABORATOR', title: headline, user: { login }, state: merged ? 'closed' : 'open', created_at: ago(hours), pull_request: { merged_at: merged ? ago(hours) : null }, html_url: `https://github.com/x/y/pull/${number}`,
   body: `## In one sentence\n${headline}\n## What changed\n- One thing\n- Another thing\n## Pictures\n${number % 2 ? picture : ''}\n## Proof it works\nPlayed three rounds.`,
 })
 // Pretend friends, so the pictures show names without using anyone's real one.
@@ -30,13 +30,44 @@ const activity = [
   profile(11, 'example-ana', 'Name: Ana\nColor: plum'),
   profile(12, 'example-sam', 'Name: Sam\nColor: cobalt'),
   profile(13, 'example-lee', 'Name: Lee\nColor: tangerine'),
-  pull(4, 'example-ana', false, 1, 'Breakline gets a snowy map.'),
+  pull(4, 'example-ana', false, 1, 'Fox Two gets a snowstorm.'),
   pull(3, 'example-sam', true, 20, 'Fox Two loads in 4 seconds instead of 9.'),
   pull(2, 'example-lee', true, 50, 'Frogs can double jump.'),
   pull(1, 'mc5161876-rgb', true, 80, 'The library has its first two games.'),
 ]
-const server = createServer((request, response) => {
+// Pull request 4 is really this version of the library again, with room for a review.
+const chat = [{ user: { login: 'example-lee' }, author_association: 'COLLABORATOR', created_at: ago(0.5), body: 'The snow looks so good. Can you see footprints?' }]
+const reviews = []
+const page4 = {
+  'pulls/4': () => ({ state: 'open', head: { sha: commit, repo: { full_name: 'mc5161876-rgb/friends-game-library' } }, user: { login: 'example-ana' }, mergeable: true, changed_files: 2 }),
+  'pulls/4/files': () => [{ filename: 'games/fox-two/index.html', status: 'modified' }, { filename: 'games/fox-two/snow.js', status: 'added' }],
+  'issues/4/comments': () => chat,
+  'pulls/4/reviews': () => reviews,
+  [`commits/${commit}/check-runs`]: () => ({ check_runs: [{ status: 'completed', conclusion: 'success' }] }),
+}
+const me = 'mc5161876-rgb'
+const sent = {
+  'POST issues': (body) => activity.unshift(profile(14, me, body.body)),
+  'POST issues/4/comments': (body) => chat.push({ user: { login: me }, author_association: 'OWNER', created_at: ago(0), body: body.body }),
+  'POST pulls/4/reviews': (body) => reviews.push({ user: { login: me }, author_association: 'OWNER', submitted_at: ago(0), body: body.body, commit_id: body.commit_id, state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' }[body.event] }),
+  'PUT pulls/4/merge': (body) => { assert.equal(body.sha, commit); Object.assign(activity.find((item) => item.number === 4), { state: 'closed', pull_request: { merged_at: ago(0) } }) },
+}
+let typedCode = false
+const server = createServer(async (request, response) => {
   const path = decodeURIComponent(request.url)
+  const part = path.split('?')[0].split('/').slice(4).join('/')
+  if (request.method !== 'GET') {
+    let body = ''
+    for await (const piece of request) body += piece
+    if (path === '/login/device/code') return response.end(JSON.stringify({ device_code: 'd', user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', interval: 0.2 }))
+    if (path === '/login/oauth/access_token') return response.end(JSON.stringify(typedCode ? { access_token: 'token', refresh_token: 'r', expires_in: 28800 } : { error: 'authorization_pending' }))
+    assert.equal(request.headers.authorization, 'Bearer token')
+    sent[`${request.method} ${part}`](JSON.parse(body))
+    return response.end('{}')
+  }
+  if (path === '/user') return response.end(JSON.stringify({ login: me, id: 1 }))
+  if (page4[part]) return response.end(JSON.stringify(page4[part]()))
+  if (part.startsWith('pulls/')) return response.writeHead(404).end('{}')
   const json = path.endsWith('/commits/main') ? { sha: commit } : path.includes('/issues?') ? activity : path.includes('/git/trees/') ? { tree } : null
   if (json) return response.end(JSON.stringify(json))
   const file = path.split('/').slice(4).join('/')
@@ -49,7 +80,7 @@ const drawing = process.platform === 'darwin' ? [] : ['--use-gl=angle', '--use-a
 const electron = await _electron.launch({
   executablePath: require('electron'),
   args: ['--no-sandbox', ...drawing, app],
-  env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base },
+  env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base, LIBRARY_WEB: base, LIBRARY_CLIENT_ID: 'test' },
 })
 try {
   await electron.context().route('https://github.com/**', (route) => route.fulfill({ path: join(app, '../games/fox-two/cover.webp') }))
@@ -63,12 +94,13 @@ try {
   await page.locator('#colors input[value=leaf]').check({ force: true })
   if (shots) await page.screenshot({ path: join(shots, 'welcome.png') })
   await page.getByRole('button', { name: 'Share my name' }).click()
-  await page.getByText('One more click').waitFor()
-  if (shots) await page.screenshot({ path: join(shots, 'share.png') })
-  const link = new URL(await electron.evaluate(() => globalThis.opened))
-  assert.equal(link.origin + link.pathname, 'https://github.com/mc5161876-rgb/friends-game-library/issues/new')
-  activity.unshift(profile(14, 'example-mia', link.searchParams.get('body')))
-  await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('focus'))
+  await page.getByText('WDJB-MJHT').waitFor()
+  if (shots) await page.screenshot({ path: join(shots, 'sign-in.png') })
+  await page.getByRole('button', { name: 'Copy the code and open GitHub' }).click()
+  await page.waitForTimeout(300)
+  assert.equal(await electron.evaluate(() => globalThis.opened), 'https://github.com/login/device')
+  assert.equal(await electron.evaluate(({ clipboard }) => clipboard.readText()), 'WDJB-MJHT')
+  typedCode = true
   await page.getByText("You're in, Mia").waitFor()
   await page.getByRole('button', { name: 'Done' }).click()
   assert.deepEqual(await page.locator('.game h3').allTextContents(), ['Breakline', 'Fox Two'])
@@ -78,6 +110,31 @@ try {
   await page.locator('.post').nth(1).click()
   assert.match(await page.locator('#post').innerText(), /Played three rounds/)
   if (shots) await page.screenshot({ path: join(shots, 'post.png') })
+  await page.locator('#post .close').click()
+
+  // Review a friend's pull request: play it, talk about it, approve it, merge it.
+  const card = page.locator('.post', { hasText: 'Fox Two gets a snowstorm' })
+  await card.click()
+  await page.getByText('Waiting for you to approve.').waitFor()
+  if (shots) await page.locator('#pull').scrollIntoViewIfNeeded()
+  if (shots) await page.screenshot({ path: join(shots, 'review.png') })
+  const trying = electron.waitForEvent('window')
+  await page.getByRole('button', { name: 'Play this version' }).click()
+  const version = await trying
+  await version.waitForSelector('h1', { timeout: 90_000 })
+  await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
+  await page.locator('#pull-words').fill('Yes! Footprints would be great.')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.locator('#pull-chat').getByText('Footprints would be great').waitFor()
+  assert.equal(await page.locator('#pull-words').inputValue(), '')
+  await page.getByRole('button', { name: 'Ask for changes' }).click()
+  await page.getByText('Say what you want changed first.').waitFor()
+  await page.getByRole('button', { name: 'Approve', exact: true }).click()
+  await page.getByText('Approved by you. Ready to merge.').waitFor()
+  await page.getByRole('button', { name: 'Merge', exact: true }).click()
+  if (shots) await page.screenshot({ path: join(shots, 'merge.png') })
+  await page.getByRole('button', { name: 'Yes, merge it' }).click()
+  await page.locator('.post .stamp').waitFor({ state: 'detached' })
   await page.locator('#post .close').click()
 
   await page.getByRole('button', { name: 'Sam', exact: true }).click()

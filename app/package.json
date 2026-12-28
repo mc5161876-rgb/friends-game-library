@@ -9,7 +9,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/library.test.js test/time.test.js",
+    "test": "node --test test/library.test.js test/github.test.js test/time.test.js",
     "dist": "electron-builder"
   },
   "build": {

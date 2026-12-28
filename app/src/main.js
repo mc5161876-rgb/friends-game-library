@@ -1,8 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron'
 import updater from 'electron-updater'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { GitHub } from './github.js'
 import { isHttps, Library, REPO } from './library.js'
+import { readPull, whatICanDo } from './pull.js'
 import { sendFile, sendGameFile, typeOf } from './serve.js'
 
 const { autoUpdater } = updater
@@ -12,7 +15,7 @@ const UPDATE_EVERY = 6 * 60 * 60_000
 const RELEASES = `https://github.com/${REPO}/releases/latest`
 
 // Tests point these at a pretend GitHub. An installed app ignores them.
-const testing = app.isPackaged ? {} : { folder: process.env.LIBRARY_FOLDER, api: process.env.LIBRARY_API, raw: process.env.LIBRARY_RAW }
+const testing = app.isPackaged ? {} : { folder: process.env.LIBRARY_FOLDER, api: process.env.LIBRARY_API, raw: process.env.LIBRARY_RAW, web: process.env.LIBRARY_WEB, clientId: process.env.LIBRARY_CLIENT_ID }
 if (testing.folder) app.setPath('userData', testing.folder)
 
 protocol.registerSchemesAsPrivileged([
@@ -20,15 +23,26 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'cover', privileges: { standard: true, secure: true } },
 ])
 
+// The computer's own password store locks the sign-in file, so copying the file isn't enough to use it.
+const signInFile = join(app.getPath('userData'), 'sign-in')
+const github = new GitHub({
+  ...(testing.api && { api: testing.api, web: testing.web, clientId: testing.clientId }),
+  load: async () => JSON.parse(safeStorage.decryptString(await readFile(signInFile))),
+  store: async (saved) => {
+    if (!saved) return rm(signInFile, { force: true })
+    if (safeStorage.isEncryptionAvailable()) await writeFile(signInFile, safeStorage.encryptString(JSON.stringify(saved)), { mode: 0o600 })
+  },
+})
 const library = new Library({
   folder: join(app.getPath('userData'), 'library'),
-  ...(testing.api && { api: testing.api }),
+  github,
   ...(testing.raw && { raw: testing.raw }),
 })
 const gameWindows = new Map()
 let home
 let problem = null
 let refreshing = null
+let signInProblem = null
 let update = null // null, 'install' (Windows, downloaded) or 'download' (Mac)
 
 const openLink = (url) => isHttps(url) && shell.openExternal(url)
@@ -48,6 +62,7 @@ function view() {
     })),
     people: library.people(),
     me: library.me(),
+    account: { ready: github.ready, login: github.login, code: github.signingIn?.code ?? null, problem: signInProblem },
     news,
     problem,
     loading: Boolean(refreshing),
@@ -85,12 +100,22 @@ async function lookForName() {
 }
 
 async function play(slug) {
-  const open = gameWindows.get(slug)
-  if (open) return open.focus()
+  if (gameWindows.has(slug)) return gameWindows.get(slug).focus()
   const game = await library.prepare(slug, (progress) => home?.webContents.send('progress', slug, progress))
+  await openGame({ key: slug, slug, game, title: game.title, storage: `persist:game-${slug}` })
+}
 
+// A pull request's version gets storage that disappears afterwards, so trying it can't touch your saved progress.
+async function playPull(number, sha, slug) {
+  const key = `pull-${number}-${slug}`
+  if (gameWindows.has(key)) return gameWindows.get(key).focus()
+  const game = await library.prepareFrom(sha, slug, (progress) => home?.webContents.send('progress', key, progress))
+  await openGame({ key, slug, game, title: `${game.title}, pull request ${number}`, storage: `${key}-${sha}` })
+}
+
+async function openGame({ key, slug, game, title, storage }) {
   // Each game gets its own storage, and no access to the computer or to other games.
-  const own = session.fromPartition(`persist:game-${slug}`)
+  const own = session.fromPartition(storage)
   if (own.protocol.isProtocolHandled('game')) own.protocol.unhandle('game')
   own.protocol.handle('game', (request) => sendGameFile(library, slug, game, request))
   const allowed = new Set(['pointerLock', 'fullscreen', 'clipboard-sanitized-write'])
@@ -102,12 +127,12 @@ async function play(slug) {
     width: 1280,
     height: 800,
     show: false,
-    title: game.title,
+    title,
     backgroundColor: '#17324d',
     webPreferences: { session: own, sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
-  gameWindows.set(slug, window)
-  window.on('closed', () => gameWindows.delete(slug))
+  gameWindows.set(key, window)
+  window.on('closed', () => gameWindows.delete(key))
   window.on('page-title-updated', (event) => event.preventDefault())
 
   const { host, protocol: scheme } = new URL(start)
@@ -191,16 +216,80 @@ answer('play', async (slug) => {
   }
 })
 answer('open-link', (url) => void openLink(url))
-answer('share-name', async (name, color) => {
+// Runs something for the home screen, and returns what went wrong, or null.
+const attempt = (work) => async (...values) => {
   try {
-    openLink(name === undefined ? library.sharePage() : await library.setName(name, color))
+    await work(...values)
     return null
   } catch (error) {
-    return error.message
+    return error instanceof TypeError || error.name === 'TimeoutError' ? "You're offline. Try again when you're back online." : error.message
   } finally {
     show()
   }
+}
+
+async function sendName() {
+  await library.sendName()
+  lookForName()
+}
+answer('share-name', attempt(async (name, color) => {
+  if (name !== undefined) await library.setName(name, color)
+  if (github.login) await sendName()
+  else if (!github.ready) openLink(library.sharePage())
+}))
+answer('sign-in', attempt(async () => {
+  signInProblem = null
+  try {
+    if (!(await github.signIn(show))) return
+  } catch (error) {
+    signInProblem = error.message
+    throw error
+  }
+  show()
+  await library.readActivity()
+  if (library.me().status === 'unsent') await sendName()
+}))
+answer('sign-in-page', () => {
+  if (!github.signingIn) return
+  clipboard.writeText(github.signingIn.code)
+  openLink(github.signingIn.page)
 })
+answer('cancel-sign-in', () => {
+  github.cancelSignIn()
+  signInProblem = null
+  show()
+})
+answer('sign-out', attempt(() => github.signOut()))
+
+const isNumber = (value) => Number.isSafeInteger(value) && value > 0
+const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
+const words = (value) => (typeof value === 'string' ? value.trim().slice(0, 60_000) : '')
+answer('pull', async (number) => {
+  if (!isNumber(number)) return null
+  try {
+    const pull = await readPull(library, number)
+    return { ...pull, can: whatICanDo(pull, github.login) }
+  } catch (error) {
+    return { problem: error instanceof TypeError || error.name === 'TimeoutError' ? "You're offline, so the chat can't load." : error.message }
+  }
+})
+answer('play-pull', attempt(async (number, sha, slug) => {
+  if (isNumber(number) && isCommit(sha) && typeof slug === 'string') await playPull(number, sha, slug)
+}))
+answer('comment', attempt(async (number, text) => {
+  if (isNumber(number) && words(text)) await github.write('POST', `issues/${number}/comments`, { body: words(text) })
+}))
+// The commit goes along, so an approval can't land on changes that arrived after the person looked.
+answer('review', attempt(async (number, sha, approve, text) => {
+  if (!isNumber(number) || !isCommit(sha)) return
+  if (!approve && !words(text)) throw new Error('Say what you want changed first.')
+  await github.write('POST', `pulls/${number}/reviews`, { commit_id: sha, event: approve ? 'APPROVE' : 'REQUEST_CHANGES', body: words(text) })
+}))
+answer('merge', attempt(async (number, sha) => {
+  if (!isNumber(number) || !isCommit(sha)) return
+  await github.write('PUT', `pulls/${number}/merge`, { sha, merge_method: 'squash' })
+  refresh()
+}))
 answer('skip-name', async () => {
   await library.skipName()
   show()
@@ -225,6 +314,7 @@ else {
       return sendFile(library.filePath(pathname.slice(1)), typeOf(game.cover), request)
     })
     try {
+      await github.open()
       await library.open()
     } catch (error) {
       dialog.showErrorBox("The library couldn't open", error.message)

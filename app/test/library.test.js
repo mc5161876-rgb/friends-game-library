@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { GitHub } from '../src/github.js'
 import { Library, readPost, readProfile } from '../src/library.js'
 import { sendGameFile } from '../src/serve.js'
 
@@ -37,7 +38,7 @@ async function openLibrary(folder) {
   requests = []
   issues = []
   offline = false
-  const library = new Library({ folder: folder ?? (await mkdtemp(join(tmpdir(), 'library-'))), api: base, raw: base, repo: 'me/lib' })
+  const library = new Library({ folder: folder ?? (await mkdtemp(join(tmpdir(), 'library-'))), raw: base, repo: 'me/lib', github: new GitHub({ api: base, repo: 'me/lib' }) })
   await library.open()
   return library
 }

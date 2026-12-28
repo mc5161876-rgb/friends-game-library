@@ -89,4 +89,24 @@ figcaption { margin-top: 5px; color: var(--soft); font-size: 15px }
 #post-text { display: grid; gap: 8px; margin: 22px 0 }
 #post-text h3 { margin-top: 12px; font-size: 21px }
 #post-text ul { display: grid; gap: 6px; padding-left: 22px }
+#pull { display: grid; gap: 14px; margin-bottom: 22px; padding-top: 22px; border-top: 2px solid var(--enamel) }
+#pull[aria-busy=true] { opacity: .6; pointer-events: none }
+#pull h3 { font-size: 21px }
+#pull summary { cursor: pointer; font-weight: 700 }
+#pull-files ul { padding-left: 22px; overflow-wrap: anywhere; font-size: 15px }
+#pull-chat { display: grid; gap: 16px; padding: 0; list-style: none }
+#pull-chat > li { display: flex; gap: 12px }
+#pull-chat ul { padding-left: 22px }
+#pull-chat p { overflow-wrap: anywhere }
+.said-by { color: var(--soft); font-size: 15px }
+#pull-form { display: grid; gap: 6px }
+#pull-form label { font-weight: 700 }
+#pull-sign-in, #pull-merge { justify-self: start }
+#pull-merge { align-items: center; margin: 0 }
+textarea { padding: 10px 12px; border: 2px solid var(--ink); border-radius: 8px; background: var(--paper); color: inherit; font: inherit; resize: vertical }
+#sign-in { width: min(500px, 92vw) }
+#sign-in h2 { margin-bottom: 14px; font-size: 32px; font-weight: 800 }
+#sign-in-code { margin: 18px 0; font: 800 44px/1.1 Grandstander, sans-serif; user-select: text }
+button:disabled { cursor: default; opacity: .6 }
+
 @media (prefers-reduced-motion: no-preference) { .post { transition: rotate .15s } }
