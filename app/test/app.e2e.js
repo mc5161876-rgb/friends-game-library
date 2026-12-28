@@ -188,6 +188,12 @@ try {
   await page.locator('[data-slug="fox-two"]').click()
   await (await again).waitForSelector('h1')
 
+  // A game's window stays hidden until the game has loaded, and playing counts from there.
+  const shown = () => electron.evaluate(async ({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:'))
+    if (!window.isVisible()) await new Promise((done) => window.once('show', done))
+  })
+
   // Change a game: Claude opens on a copy, the app shows what's different, and it all becomes a pull request.
   await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
   await page.getByRole('button', { name: 'Change this game' }).click()
@@ -213,6 +219,7 @@ try {
   const edited = await testing
   await edited.waitForSelector('h1')
   assert.match(await edited.locator('h1').first().textContent(), /Fox Three/)
+  await shown()
   await electron.evaluate(({ BrowserWindow }) => {
     const { webContents } = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:'))
     webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] })
@@ -257,6 +264,7 @@ try {
   const frogs = electron.waitForEvent('window')
   await page.getByRole('button', { name: 'Play your game' }).click()
   await (await frogs).getByText('🐸').waitFor()
+  await shown()
   await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] }))
   await page.locator('#change-pictures img').waitFor()
   await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
