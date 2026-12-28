@@ -73,11 +73,14 @@ async function findPort(name) {
   return listen(usual).catch(() => listen(0))
 }
 
-export async function runGame({ name, game, run, packages }) {
+export async function runGame({ name, run, ...folders }) {
+  // The lock goes by a folder's real path, and a Mac's temporary folders are behind a shortcut.
+  const game = realpathSync(folders.game)
+  const packages = folders.packages && realpathSync(folders.packages)
   if (packages) await linkPackages(game, packages)
   const port = await findPort(name)
-  const readable = [game, packages].filter(Boolean).flatMap((folder) => [folder, realpathSync(folder)])
-  const child = spawn(process.execPath, ['--permission', ...[...new Set(readable)].map((folder) => `--allow-fs-read=${folder}${sep}`), run], {
+  const readable = [game, packages].filter(Boolean)
+  const child = spawn(process.execPath, ['--permission', ...readable.map((folder) => `--allow-fs-read=${folder}${sep}`), run], {
     cwd: game,
     env: { ELECTRON_RUN_AS_NODE: '1', PORT: String(port), ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }) },
     stdio: ['ignore', 'ignore', 'pipe'],

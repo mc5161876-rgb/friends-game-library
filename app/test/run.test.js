@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -26,7 +26,7 @@ after(() => server.close())
 const lock = (integrity) => JSON.stringify({ packages: { '': {}, 'node_modules/greet': { resolved: 'https://registry.npmjs.org/greet/-/greet-1.0.0.tgz', integrity }, 'node_modules/tool': { dev: true }, 'node_modules/extra': { optional: true } } })
 const integrity = () => `sha512-${createHash('sha512').update(archive).digest('base64')}`
 async function makeGame(code, integrityText = integrity()) {
-  const game = realpathSync(await mkdtemp(join(tmpdir(), 'game-')))
+  const game = await mkdtemp(join(tmpdir(), 'game-'))
   await writeFile(join(game, 'package.json'), '{ "type": "module" }')
   await writeFile(join(game, 'package-lock.json'), lock(integrityText))
   await writeFile(join(game, 'server.js'), code)
