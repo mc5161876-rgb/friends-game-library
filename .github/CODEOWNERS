@@ -1,0 +1,6 @@
+# Who has to approve a change before it can merge.
+# The last matching line wins, so keep the first line at the top.
+* @mc5161876-rgb
+
+# When a friend adds a game, add a line for it here, like this:
+# /games/their-game/ @their-github-name
