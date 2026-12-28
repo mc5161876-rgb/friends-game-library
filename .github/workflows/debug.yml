@@ -19,7 +19,8 @@ jobs:
           })
           J
           try() { echo "FLAGS $*"; perl -e 'alarm 40; exec @ARGV' npx electron "$@" main.js 2>&1 | grep -E "RESULT|SwiftShader|swiftshader" | head -4 || true; }
-          find node_modules/electron/dist -iname "*swiftshader*"
+          npx electron --version; sleep 1
+          find . -iname "*swiftshader*"
           try --no-sandbox
           try --no-sandbox --ignore-gpu-blocklist
           try --no-sandbox --use-gl=angle --use-angle=swiftshader-webgl --enable-unsafe-swiftshader --ignore-gpu-blocklist
