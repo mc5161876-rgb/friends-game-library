@@ -9,12 +9,17 @@ const playing = new Map() // game folder name -> what its button says while it o
 const failed = new Map() // game folder name -> what went wrong
 let view = null
 
+// People are shown by first name when they have a profile, and by GitHub name when they don't.
+const profileOf = (login) => view.people[login.toLowerCase()]
+const nameOf = (login) => profileOf(login)?.name ?? login
+
 // Everyone keeps the same magnet colour, so you can spot who did what.
 const MAGNETS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
-function magnet(name) {
+function magnet(login) {
   let sum = 0
-  for (const letter of name.toLowerCase()) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0
-  const node = make('span', `magnet ${MAGNETS[sum % MAGNETS.length]}`, name[0].toUpperCase())
+  for (const letter of login.toLowerCase()) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0
+  const color = profileOf(login)?.color ?? MAGNETS[sum % MAGNETS.length]
+  const node = make('span', `magnet ${color}`, [...nameOf(login)][0].toUpperCase())
   node.setAttribute('aria-hidden', 'true')
   return node
 }
@@ -49,7 +54,7 @@ function gameCard(game) {
   button.onclick = () => play(game)
   const title = make('h3', '', game.title)
   title.id = `title-${game.slug}`
-  text.append(title, make('p', 'by', `Made by ${game.owner}`), make('p', '', game.description), button)
+  text.append(title, make('p', 'by', `Made by ${nameOf(game.owner)}`), make('p', '', game.description), button)
   const note = gameNote(game)
   if (note) text.append(make('p', failed.has(game.slug) ? 'note wrong' : 'note', note))
   card.append(cover, text)
@@ -59,7 +64,7 @@ function gameCard(game) {
 function newsPost(post) {
   const item = make('button', 'post')
   const who = make('span', 'who')
-  who.append(magnet(post.author), make('span', '', `${friendlyTime(post.when)}, ${post.author} ${post.merged ? 'merged' : 'sent'} a pull request`))
+  who.append(magnet(post.author), make('span', '', `${friendlyTime(post.when)}, ${nameOf(post.author)} ${post.merged ? 'merged' : 'sent'} a pull request`))
   item.append(who)
   const picture = post.pictures.at(-1) // The last picture is usually the "after".
   if (picture) {
@@ -92,7 +97,7 @@ function paragraphs(text) {
 }
 
 function openPost(post) {
-  $('post-who').replaceChildren(magnet(post.author), `${friendlyTime(post.when)}, ${post.author} ${post.merged ? 'merged' : 'sent'} pull request ${post.number}`)
+  $('post-who').replaceChildren(magnet(post.author), `${friendlyTime(post.when)}, ${nameOf(post.author)} ${post.merged ? 'merged' : 'sent'} pull request ${post.number}`)
   $('post-title').textContent = post.headline
   $('post-pictures').replaceChildren(
     ...post.pictures.map((picture) => {
@@ -114,18 +119,110 @@ function openPost(post) {
   $('post').showModal()
 }
 
+function personButton(person) {
+  const button = make('button', 'person')
+  button.append(magnet(person.login), make('span', '', person.name))
+  button.onclick = () => openPerson(person)
+  return button
+}
+
+function openPerson(person) {
+  const same = (login) => login.toLowerCase() === person.login.toLowerCase()
+  $('person-name').replaceChildren(magnet(person.login), person.name)
+  $('person-login').textContent = `${person.login} on GitHub`
+  const stuff = []
+  const add = (title, items) => {
+    if (!items.length) return
+    const list = make('ul')
+    list.append(...items.map((text) => make('li', '', text)))
+    stuff.push(make('h3', '', title), list)
+  }
+  add('Games', view.games.filter((game) => same(game.owner)).map((game) => game.title))
+  add('Lately', view.news.filter((post) => same(post.author)).slice(0, 8).map((post) => `${friendlyTime(post.when)}: ${post.headline}`))
+  if (!stuff.length) stuff.push(make('p', 'empty', `${person.name} hasn't added anything yet.`))
+  $('person-stuff').replaceChildren(...stuff)
+  $('person').showModal()
+}
+
+// The welcome screen asks for a name once, then follows along while it's shared on GitHub.
+let typing = false
+let greeted = false
+function openWelcome(form) {
+  typing = form
+  if (form) {
+    const { name = '', color = MAGNETS[Math.floor(Math.random() * MAGNETS.length)] } = view.me
+    $('name').value = name
+    $('welcome-problem').hidden = true
+    $('colors').replaceChildren(...MAGNETS.map((each) => {
+      const label = make('label', `magnet ${each}`)
+      const radio = make('input')
+      Object.assign(radio, { type: 'radio', name: 'color', value: each, checked: each === color })
+      radio.setAttribute('aria-label', each)
+      label.append(radio, make('span', 'letter'))
+      return label
+    }))
+    drawLetters()
+  }
+  drawWelcome()
+  if (!$('welcome').open) $('welcome').showModal()
+  if (form) $('name').focus()
+}
+
+function drawLetters() {
+  const letter = [...$('name').value.trim()][0]?.toUpperCase() ?? '?'
+  for (const node of document.querySelectorAll('#colors .letter')) node.textContent = letter
+}
+
+function drawWelcome() {
+  const { status, name } = view.me
+  $('welcome-form').hidden = !typing
+  $('welcome-sent').hidden = typing
+  if (typing) return
+  const [title, text] = {
+    unsent: ['One more click', 'GitHub just opened in your browser. Sign in, or make a free account, then press Create. Come back here when you\'re done.'],
+    waiting: [`Got it, ${name}`, 'Your name shows up for everyone once the owner of this library invites you on GitHub. Send them your GitHub name.'],
+    shared: [`You're in, ${name}`, 'Everyone sees your name on your games and pull requests now.'],
+  }[status] ?? ['', '']
+  $('sent-title').textContent = title
+  $('sent-text').textContent = text
+  $('sent-close').textContent = status === 'unsent' ? 'Finish later' : 'Done'
+  $('sent-close').className = status === 'unsent' ? 'quiet' : 'go'
+  $('sent-again').hidden = status !== 'unsent'
+}
+
+function drawMe() {
+  const { status, name, color } = view.me
+  const known = status !== 'new' && status !== 'skipped'
+  $('me').hidden = false
+  $('me').className = known ? 'person' : 'quiet'
+  if (known) {
+    const face = make('span', `magnet ${color}`, [...name][0].toUpperCase())
+    face.setAttribute('aria-hidden', 'true')
+    $('me').replaceChildren(face, make('span', '', status === 'unsent' ? `${name} (not shared yet)` : name))
+  } else $('me').textContent = 'Add your name'
+}
+
 function draw() {
   if (!view) return
-  const { games, news, problem, loading, update } = view
+  const { games, people, news, problem, loading, update } = view
   const focused = document.activeElement?.dataset?.slug
   $('games').replaceChildren(...games.map(gameCard))
   if (!games.length) $('games').append(make('p', 'empty', loading ? 'Getting the games' : 'No games yet.'))
   if (focused) document.querySelector(`[data-slug="${focused}"]`)?.focus()
-  const newsKey = JSON.stringify([news, new Date().getHours()])
+  const newsKey = JSON.stringify([news, people, new Date().getHours()])
   if ($('news').dataset.key !== newsKey) {
     $('news').dataset.key = newsKey
     $('news').replaceChildren(...news.map(newsPost))
+    const everyone = Object.values(people).sort((a, b) => a.name.localeCompare(b.name))
+    $('people').replaceChildren(...everyone.map(personButton))
+    $('people-section').hidden = !everyone.length
     if (!news.length) $('news').append(make('p', 'empty', 'Nothing here yet. When someone changes a game, it shows up here with pictures.'))
+  }
+  drawMe()
+  if ($('welcome').open) drawWelcome()
+  else if (view.me.status === 'new' && !greeted) {
+    greeted = true
+    openWelcome(true)
   }
   $('status').hidden = !problem
   $('status').textContent = problem ? `${problem}${games.length ? ' Showing what you already have.' : ''}` : ''
@@ -137,8 +234,23 @@ function draw() {
 
 $('refresh').onclick = () => window.library.refresh()
 $('update').onclick = () => window.library.update()
-$('post-close').onclick = () => $('post').close()
-$('post').onclick = (event) => event.target === $('post') && $('post').close()
+$('me').onclick = () => openWelcome(['new', 'skipped'].includes(view.me.status))
+$('name').oninput = drawLetters
+$('welcome-form').onsubmit = async (event) => {
+  event.preventDefault()
+  const problem = await window.library.shareName($('name').value, new FormData($('welcome-form')).get('color'))
+  $('welcome-problem').hidden = !problem
+  $('welcome-problem').textContent = problem ?? ''
+  if (!problem) openWelcome(false)
+}
+$('skip').onclick = () => $('welcome').close()
+$('sent-close').onclick = () => $('welcome').close()
+$('sent-again').onclick = () => window.library.shareName()
+$('sent-change').onclick = () => openWelcome(true)
+// Closing with "Not now" or Escape means don't ask again. The "Add your name" button stays at the top.
+$('welcome').onclose = () => view.me.status === 'new' && window.library.skipName()
+for (const dialog of document.querySelectorAll('#post, #person'))
+  dialog.onclick = (event) => (event.target === dialog || event.target.matches('.close')) && dialog.close()
 window.library.onView((next) => {
   view = next
   draw()

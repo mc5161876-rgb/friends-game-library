@@ -1,12 +1,15 @@
 // Reads games and news from the library repo, and keeps a copy on this computer.
 // Files are stored by their Git hash, so an update only downloads what changed and a half-finished download can't break a game.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const REPO = 'mc5161876-rgb/friends-game-library'
 const DOWNLOADS_AT_ONCE = 6
+const PROFILE_TITLE = 'My profile'
+const MOST_PAGES = 10
+const COLORS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
 
 const gitHash = (data) => createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/')
@@ -32,6 +35,23 @@ export function readCard(text, files) {
   return { title, owner, description, cover, ...(local ? { start: card.start } : { url: card.url }) }
 }
 
+// A profile is an issue called "My profile" on the library. GitHub shows who opened it, so a stranger can't name someone else.
+// Only people the owner has let in count, and closing the issue takes the name down.
+export function readProfile(issue) {
+  if (issue.pull_request || issue.title?.trim() !== PROFILE_TITLE || !issue.user) return null
+  const line = (label) => issue.body?.match(new RegExp(`^${label}:[ \\t]*(.+?)[ \\t]*\\r?$`, 'm'))?.[1] ?? ''
+  const name = cleanName(line('Name'))
+  if (!name) return null
+  const color = COLORS.includes(line('Color')) ? line('Color') : null
+  const invited = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'].includes(issue.author_association)
+  return { login: issue.user.login, name, color, number: issue.number, code: line('App code'), open: issue.state === 'open', invited }
+}
+
+export function cleanName(name) {
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : ''
+  return clean && [...clean].length <= 20 ? clean : null
+}
+
 // Turns a pull request into a news post, using the headings from the PR template.
 export function readPost(pull) {
   const body = (pull.body ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r/g, '')
@@ -47,8 +67,8 @@ export function readPost(pull) {
   return {
     number: pull.number,
     author: pull.user?.login ?? 'someone',
-    merged: Boolean(pull.merged_at),
-    when: pull.merged_at ?? pull.created_at,
+    merged: Boolean(pull.pull_request?.merged_at),
+    when: pull.pull_request?.merged_at ?? pull.created_at,
     headline: section('in one sentence') || pull.title,
     changed: section('what changed'),
     proof: section('proof it works'),
@@ -71,8 +91,9 @@ export class Library {
   constructor({ folder, api = 'https://api.github.com', raw = 'https://raw.githubusercontent.com', repo = REPO }) {
     Object.assign(this, { folder, api, raw, repo })
     this.stateFile = join(folder, 'library.json')
-    this.state = { commit: null, games: {}, ready: {}, news: [] }
+    this.state = { commit: null, games: {}, profiles: {}, me: null, ready: {}, news: [] }
     this.downloads = new Map()
+    this.readEverything = true
   }
 
   async open() {
@@ -124,13 +145,65 @@ export class Library {
   }
 
   async refresh() {
-    const [commit, pulls] = await Promise.all([this.ask('commits/main'), this.ask('pulls?state=all&sort=updated&direction=desc&per_page=50')])
+    const [commit] = await Promise.all([this.ask('commits/main'), this.readActivity()])
     if (commit.sha !== this.state.commit) await this.readGames(commit.sha)
-    this.state.news = pulls
-      .filter((pull) => pull.merged_at || (pull.state === 'open' && !pull.draft))
-      .map(readPost)
-      .sort((a, b) => b.when.localeCompare(a.when))
     await this.save()
+  }
+
+  // GitHub lists pull requests and issues together, newest change first. That covers both the news and the profiles.
+  // The first look goes through all of them, and later ones only need the newest page.
+  async readActivity() {
+    const profiles = this.readEverything ? {} : { ...this.state.profiles }
+    let news = null
+    for (let page = 1; page <= (this.readEverything ? MOST_PAGES : 1); page++) {
+      const items = await this.ask(`issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}`)
+      news ??= items
+        .filter((item) => item.pull_request?.merged_at || (item.pull_request && item.state === 'open' && !item.draft))
+        .map(readPost)
+        .sort((a, b) => b.when.localeCompare(a.when))
+      for (const profile of items.map(readProfile)) {
+        const key = profile?.login.toLowerCase()
+        if (key && profile.number >= (profiles[key]?.number ?? 0)) profiles[key] = profile
+      }
+      if (items.length < 100) break
+    }
+    this.readEverything = false
+    this.state.news = news
+    this.state.profiles = profiles
+  }
+
+  people() {
+    return Object.fromEntries(Object.entries(this.state.profiles).filter(([, profile]) => profile.open && profile.invited))
+  }
+
+  // Who is using this copy of the app. The code in the issue shows which profile was sent from here.
+  me() {
+    const { me } = this.state
+    if (!me?.code) return me ? { status: 'skipped' } : { status: 'new' }
+    const sent = Object.values(this.state.profiles).find((profile) => profile.code === me.code && profile.open)
+    const status = !sent ? 'unsent' : sent.invited ? 'shared' : 'waiting'
+    return { status, name: sent?.name ?? me.name, color: sent?.color ?? me.color, login: sent?.login ?? null }
+  }
+
+  async skipName() {
+    this.state.me ??= {}
+    await this.save()
+  }
+
+  // Remembers the name here, and returns the GitHub page that shares it. The person presses Create there, as themselves.
+  async setName(name, color) {
+    const clean = cleanName(name)
+    if (!clean || !COLORS.includes(color)) throw new Error('Pick a name of up to 20 letters.')
+    const code = randomUUID().slice(0, 8)
+    this.state.me = { name: clean, color, code }
+    await this.save()
+    return this.sharePage()
+  }
+
+  sharePage() {
+    const { name, color, code } = this.state.me
+    const body = `Name: ${name}\nColor: ${color}\nApp code: ${code}\n\nThis shows my name in the Friends Game Library app. Anyone can see it here. Closing this issue takes my name out of the app.`
+    return `https://github.com/${this.repo}/issues/new?${new URLSearchParams({ title: PROFILE_TITLE, body })}`
   }
 
   async readGames(commit) {

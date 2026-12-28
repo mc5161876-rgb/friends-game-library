@@ -10,6 +10,7 @@
 <header>
   <h1>Friends Game Library</h1>
   <button id="update" class="quiet" hidden></button>
+  <button id="me" hidden></button>
   <button id="refresh" class="quiet">Check for new stuff</button>
 </header>
 <p id="status" role="status" hidden></p>
@@ -18,18 +19,44 @@
     <h2 id="games-title">Games</h2>
     <div id="games"></div>
   </section>
+  <section id="people-section" aria-labelledby="people-title" hidden>
+    <h2 id="people-title">Who makes them</h2>
+    <div id="people"></div>
+  </section>
   <section aria-labelledby="news-title">
     <h2 id="news-title">What everyone's been up to</h2>
     <div id="news"></div>
   </section>
 </main>
 <dialog id="post" aria-labelledby="post-title">
-  <button id="post-close" class="quiet">Close</button>
+  <button class="quiet close">Close</button>
   <p id="post-who"></p>
   <h2 id="post-title"></h2>
   <div id="post-pictures"></div>
   <div id="post-text"></div>
   <button id="post-link" class="quiet">Open the pull request on GitHub</button>
+</dialog>
+<dialog id="person" aria-labelledby="person-name">
+  <button class="quiet close">Close</button>
+  <h2 id="person-name"></h2>
+  <p id="person-login"></p>
+  <div id="person-stuff"></div>
+</dialog>
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <form id="welcome-form">
+    <h2 id="welcome-title">What should we call you?</h2>
+    <label for="name">First name or nickname</label>
+    <input id="name" maxlength="20" autocomplete="off" required>
+    <fieldset><legend>Your magnet</legend><div id="colors"></div></fieldset>
+    <p><strong>Your name will be public.</strong> Anyone on the internet can see it next to your GitHub name, so don't use your last name.</p>
+    <p id="welcome-problem" class="problem" role="alert" hidden></p>
+    <div class="buttons"><button class="go">Share my name</button><button id="skip" type="button" class="quiet">Not now</button></div>
+  </form>
+  <div id="welcome-sent" role="status">
+    <h2 id="sent-title"></h2>
+    <p id="sent-text"></p>
+    <div class="buttons"><button id="sent-close" class="go">Done</button><button id="sent-again" class="quiet">Open GitHub again</button><button id="sent-change" class="quiet">Change my name</button></div>
+  </div>
 </dialog>
 <script src="time.js"></script>
 <script src="app.js"></script>

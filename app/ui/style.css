@@ -51,9 +51,36 @@ button { font: inherit; color: inherit; cursor: pointer }
 .headline { padding: 0 4px; font-size: 21px; font-weight: 700 }
 .stamp { justify-self: start; margin-left: 4px; padding: 3px 9px; background: var(--yolk); font-size: 15px; font-weight: 700 }
 
+#people { display: flex; flex-wrap: wrap; gap: 12px 26px }
+.person { display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 4px; border: 0; border-radius: 30px; background: none; font-size: 19px; font-weight: 700 }
+.person:hover { background: var(--paper) }
+#person { width: min(520px, 92vw) }
+#person-name { display: flex; align-items: center; gap: 12px; font-size: 32px; font-weight: 800 }
+#person-login { margin-top: 10px; color: var(--soft) }
+#person-stuff h3 { margin: 22px 0 8px; font-size: 21px }
+#person-stuff ul { display: grid; gap: 6px; padding-left: 22px }
+#person-stuff .empty { margin-top: 22px }
+
+#welcome { width: min(540px, 92vw) }
+#welcome-form, #welcome-sent { display: grid; gap: 14px }
+#welcome h2 { font-size: 32px; font-weight: 800 }
+#welcome label[for=name], legend { font-weight: 700 }
+#name { padding: 12px 14px; border: 2px solid var(--ink); border-radius: 8px; background: var(--paper); color: inherit; font: 700 22px Atkinson, sans-serif }
+fieldset { margin: 0; padding: 0; border: 0 }
+legend { margin-bottom: 10px; padding: 0 }
+#colors { display: flex; flex-wrap: wrap; gap: 14px }
+#colors .magnet { position: relative; width: 52px; height: 52px; font-size: 28px; cursor: pointer }
+#colors input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer }
+#colors .magnet:has(:checked) { outline: 4px solid var(--ink); outline-offset: 3px }
+#colors .magnet:has(:focus-visible) { outline-color: var(--cobalt) }
+.buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px }
+.go { padding: 10px 18px; border: 2px solid var(--yolk); border-radius: 8px; background: var(--yolk); font-weight: 700 }
+.go:hover { background: #ffd55f }
+.problem { color: #a82a19; font-weight: 700 }
+
 dialog { width: min(760px, 92vw); max-height: 88vh; padding: 26px clamp(20px, 4vw, 38px) 34px; border: 0; background: var(--paper); color: var(--ink); overflow: auto }
 dialog::backdrop { background: #17324db8 }
-#post-close { float: right }
+.close { float: right }
 #post-who { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--soft) }
 #post-title { margin: 18px 0; font-size: 32px; font-weight: 800 }
 #post-pictures { display: grid; gap: 16px }
