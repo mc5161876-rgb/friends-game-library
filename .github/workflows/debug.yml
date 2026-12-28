@@ -1,0 +1,34 @@
+name: debug
+on: push
+jobs:
+  d:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    defaults: { run: { working-directory: app, shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci; node -e "console.log(require('electron'))"
+      - name: direct
+        run: |
+          $env:LIBRARY_FOLDER="$env:RUNNER_TEMP\lib1"; mkdir $env:LIBRARY_FOLDER
+          $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList '--no-sandbox','--enable-logging','--remote-debugging-port=9333','.' -RedirectStandardError err.txt -RedirectStandardOutput out.txt -PassThru
+          Start-Sleep 15
+          Get-Content err.txt,out.txt
+          try { (Invoke-WebRequest http://127.0.0.1:9333/json).Content } catch { "$_" }
+          Get-Process electron | Select-Object Id,MainWindowTitle | Format-Table
+          Stop-Process -Name electron -Force
+      - name: no slash
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          (Get-Content test/app.e2e.js -Raw).Replace("new URL('..', import.meta.url)","new URL('../package.json', import.meta.url)").Replace("const shots","const appDir = join(app, '..')`nconst shots") -replace "swiftshader', app\]","swiftshader', '.']" -replace "join\(app, '\.\./games","join(app, '../../games" -replace "cwd: join\(app, '\.\.'\)","cwd: join(app, '../..')" | Set-Content test/t.js
+          node test/t.js
+      - name: no gl flags
+        if: always()
+        timeout-minutes: 2
+        run: |
+          (Get-Content test/app.e2e.js -Raw).Replace("'--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ","") | Set-Content test/u.js
+          node test/u.js
