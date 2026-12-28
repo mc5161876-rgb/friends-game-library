@@ -174,7 +174,7 @@ function drawPull() {
   $('pull-chat').replaceChildren(...chat.map((item) => {
     const row = make('li')
     const said = make('div')
-    said.append(make('p', 'said-by', `${nameOf(item.author)} ${item.did ?? 'said'} (${friendlyTime(item.when).toLowerCase()})`), ...paragraphs(item.text))
+    said.append(make('p', 'said-by', `${nameOf(item.author)} ${item.did ?? 'said'} (${friendlyTime(item.when)})`), ...paragraphs(item.text))
     row.append(magnet(item.author), said)
     return row
   }))
