@@ -224,6 +224,21 @@ async function act(work) {
 let change = null
 const FIELDS = { sentence: 'pr-sentence', changed: 'pr-changed', proof: 'pr-proof' }
 
+async function addGame() {
+  if (busy) return
+  busy = true
+  const { slug, problem } = await window.library.change.add($('new-name').value, $('new-wish').value)
+  busy = false
+  $('new-problem').hidden = !problem || Boolean(slug)
+  $('new-problem').textContent = problem ?? ''
+  if (!slug) return
+  const title = $('new-name').value.trim()
+  $('new-game').close()
+  $('new-name').value = $('new-wish').value = ''
+  await openChange({ slug, title, changing: true, adding: true })
+  if (problem && change?.slug === slug) lookAtChange(problem)
+}
+
 async function openChange(game) {
   const key = `change-${game.slug}`
   if (playing.has(key)) return
@@ -238,7 +253,7 @@ async function openChange(game) {
     if (problem) return
   }
   $('change-details').open = false
-  change = { slug: game.slug, title: game.title, files: [], pictures: {}, loading: true }
+  change = { slug: game.slug, title: game.title, adding: game.adding, files: [], pictures: {}, loading: true }
   $('wish').value = ''
   for (const id of Object.values(FIELDS)) {
     $(id).value = ''
@@ -272,25 +287,29 @@ async function doChange(work) {
 }
 
 function drawChange() {
-  const { title, files, pictures, many, number, finished, loading, problem } = change
+  const { title, files, pictures, many, number, finished, loading, problem, adding, ready: playable } = change
   const count = `${files.length} ${files.length === 1 ? 'file' : 'files'}`
-  $('change-title').textContent = `Change ${title}`
+  $('change-title').textContent = adding ? `Add ${title}` : `Change ${title}`
+  $('wish-label').textContent = adding ? 'Tell Claude where the game is, or what to fix.' : 'What do you want to change? Pick one small thing.'
+  $('wish').placeholder = adding ? "It's in my Downloads in a folder called frog racer" : 'Make the missiles leave a longer smoke trail'
+  $('wish-hint').textContent = adding ? "Press send in Claude, and it gets the game ready in its own folder. Come back when it's done." : "Press send in Claude, and it does the work on its own copy of the game. Nothing here can break the real one. Come back when it's done."
+  $('change-count-title').textContent = adding ? 'Is it ready?' : "What's different so far"
   $('change-steps').hidden = Boolean(finished)
   $('change-finished').hidden = !finished
-  $('change-finished').textContent = finished === 'merged' ? `Pull request ${number} was merged. Everyone plays your change now.` : `Pull request ${number} was closed without merging.`
+  $('change-finished').textContent = finished === 'merged' ? `Pull request ${number} was merged. ${adding ? `Everyone can play ${title} now.` : 'Everyone plays your change now.'}` : `Pull request ${number} was closed without merging.`
   $('change-count').className = many ? 'warning' : ''
-  $('change-count').textContent = loading ? 'Looking' : !files.length ? 'Nothing yet. When Claude is done, come back here.' : many ? `${count}. That's a lot for one small change. Ask Claude to put back everything you didn't ask for.` : `${count}. Everything else in the game is untouched.`
+  $('change-count').textContent = loading ? 'Looking' : adding ? (playable ? `Yes, it has ${count}. Play it to check.` : 'Not yet. When Claude is done, come back here.') : !files.length ? 'Nothing yet. When Claude is done, come back here.' : many ? `${count}. That's a lot for one small change. Ask Claude to put back everything you didn't ask for.` : `${count}. Everything else in the game is untouched.`
   if (many) $('change-details').open = true
   $('change-files').replaceChildren(...files.map((file) => {
     const row = make('li')
     const back = make('button', 'quiet', 'Put back')
     back.setAttribute('aria-label', `Put back ${file.path}`)
     back.onclick = () => doChange((slug) => window.library.change.putBack(slug, file.path))
-    row.append(make('span', '', `${file.path} (${file.did})`), back)
+    row.append(make('span', '', `${file.path} (${file.did})`), ...(adding ? [] : [back]))
     return row
   }))
-  $('picture-hint').textContent = `While you play, the app takes a picture for your PR. Press ${navigator.platform.startsWith('Mac') ? '⌘P' : 'Ctrl+P'} to pick the moment yourself. The old version is only for comparing, so you can skip it.`
-  $('change-pictures').replaceChildren(...[['after', 'Play your version', 'After'], ['before', 'Play the old version', 'Before']].map(([which, words, label]) => {
+  $('picture-hint').textContent = `While you play, the app takes a picture for your PR. Press ${navigator.platform.startsWith('Mac') ? '⌘P' : 'Ctrl+P'} to pick the moment yourself. ${adding ? 'The picture also becomes the cover.' : 'The old version is only for comparing, so you can skip it.'}`
+  $('change-pictures').replaceChildren(...[['after', 'Play your version', 'After'], ['before', 'Play the old version', 'Before']].filter(([which]) => which === 'after' || !adding).map(([which, words, label]) => {
     const figure = make('figure')
     if (pictures[which]) {
       const image = make('img')
@@ -298,9 +317,9 @@ function drawChange() {
       image.alt = label
       figure.append(image)
     } else figure.append(make('p', 'no-picture', which === 'after' ? 'Play your version to get a picture' : 'No picture of the old version yet'))
-    const button = make('button', which === 'after' && files.length ? 'go' : 'quiet', words)
+    const button = make('button', which === 'after' && (adding ? playable : files.length) ? 'go' : 'quiet', adding ? 'Play your game' : words)
     button.onclick = () => doChange((slug) => window.library.change.play(slug, which))
-    figure.append(make('figcaption', '', label), button)
+    figure.append(...(adding ? [] : [make('figcaption', '', label)]), button)
     return figure
   }))
   const { ready, login } = view.account
@@ -309,7 +328,7 @@ function drawChange() {
   $('change-send-hint').textContent = !ready ? "Sending from the app isn't switched on yet. The library's owner has to set up signing in first." : number ? "It's sent. Friends can play it and talk about it in the news." : 'Nothing changes for anyone until the owner approves it.'
   $('change-problem').hidden = !problem
   $('change-problem').textContent = problem ?? ''
-  const drop = make('button', 'quiet', finished ? 'Clean up, so you can start a new change' : 'Throw this change away')
+  const drop = make('button', 'quiet', finished ? (adding ? 'Clean up the copy' : 'Clean up, so you can start a new change') : adding ? "Don't add it" : 'Throw this change away')
   const really = async () => {
     const { slug } = change
     if (await doChange(() => window.library.change.throwAway(slug))) $('change').close()
@@ -436,6 +455,13 @@ function draw() {
   const focused = document.activeElement?.dataset?.slug
   $('games').replaceChildren(...games.map(gameCard))
   if (!games.length) $('games').append(make('p', 'empty', loading ? 'Getting the games' : 'No games yet.'))
+  $('adding').hidden = !view.adding.length
+  $('adding').replaceChildren(...view.adding.map(({ slug, title, number }) => {
+    const button = make('button', 'quiet', number ? `${title} (waiting for approval)` : `${title} (not sent yet)`)
+    button.dataset.slug = `change-${slug}`
+    button.onclick = () => openChange({ slug, title, changing: true, adding: true })
+    return button
+  }))
   if (focused) document.querySelector(`[data-slug="${focused}"]`)?.focus()
   const newsKey = JSON.stringify([news, people, new Date().getHours()])
   if ($('news').dataset.key !== newsKey) {
@@ -490,6 +516,12 @@ $('pull-send').onclick = () => {
 $('pull-approve').onclick = () => act(() => window.library.review(pull.number, pull.sha, true, $('pull-words').value))
 $('pull-changes').onclick = () => act(() => window.library.review(pull.number, pull.sha, false, $('pull-words').value))
 $('pull-sign-in').onclick = openSignIn
+$('add').onclick = () => {
+  $('new-problem').hidden = true
+  $('new-game').showModal()
+  $('new-name').focus()
+}
+$('new-go').onclick = addGame
 $('change-claude').onclick = () => doChange((slug) => window.library.change.claude(slug, $('wish').value))
 $('change-folder').onclick = () => doChange((slug) => window.library.change.folder(slug))
 $('change-send').onclick = () => (view.account.login ? doChange((slug) => window.library.change.send(slug, Object.fromEntries(Object.entries(FIELDS).map(([field, id]) => [field, $(id).value])))) : openSignIn())
@@ -499,7 +531,7 @@ $('change').onclose = () => (change = null)
 window.onfocus = () => change && !busy && lookAtChange(change.problem)
 window.library.change.onPicture((slug) => change?.slug === slug && lookAtChange())
 $('post').onclose = () => (pull = null)
-for (const dialog of document.querySelectorAll('#post, #person, #change'))
+for (const dialog of document.querySelectorAll('#post, #person, #change, #new-game'))
   dialog.onclick = (event) => (event.target === dialog || event.target.matches('.close')) && dialog.close()
 window.library.onView((next) => {
   view = next

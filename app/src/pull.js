@@ -17,7 +17,9 @@ export async function readPull(library, number) {
   const { games } = library.state
   const [libraryOwner] = library.repo.split('/')
   // The same people .github/CODEOWNERS asks: each game's owner, and the library's owner for everything else.
-  const owners = [...new Map(slugs.map((slug) => games[slug]?.owner ?? libraryOwner).map((login) => [login.toLowerCase(), login])).values()]
+  // Nobody can approve their own pull request, so the library's owner looks at those.
+  const reviewer = (slug) => (games[slug] && !same(games[slug].owner, pull.user.login) ? games[slug].owner : libraryOwner)
+  const owners = [...new Map(slugs.map(reviewer).map((login) => [login.toLowerCase(), login])).values()]
 
   // Someone's newest answer counts. A plain comment doesn't change it, and new commits cancel approvals.
   const answers = new Map()
@@ -40,6 +42,7 @@ export async function readPull(library, number) {
     open: pull.state === 'open',
     owners,
     libraryOwner,
+    ownGame: slugs.some((slug) => games[slug] && same(games[slug].owner, pull.user.login)),
     approved: said('APPROVED'),
     wantsChanges: said('CHANGES_REQUESTED'),
     checks: !runs.length || !finished ? 'running' : good ? 'passed' : 'failed',
@@ -53,11 +56,13 @@ export async function readPull(library, number) {
 }
 
 // The owner approves, and then either of them can merge. GitHub enforces this too.
+// When someone changes their own game, GitHub only lets the library's owner merge it.
 export function whatICanDo(pull, login) {
   if (!login || !pull.open) return { talk: Boolean(login), review: false, merge: false }
   const mine = same(pull.author, login)
   const isOwner = pull.owners.some((owner) => same(owner, login))
   const approved = pull.approved.length === pull.owners.length
-  const ownLibrary = mine && same(pull.libraryOwner, login)
-  return { talk: true, review: !mine, merge: pull.checks === 'passed' && !pull.conflict && ((approved && (mine || isOwner)) || ownLibrary) }
+  const isLibraryOwner = same(pull.libraryOwner, login)
+  const ownLibrary = mine && isLibraryOwner
+  return { talk: true, review: !mine, merge: pull.checks === 'passed' && !pull.conflict && ((approved && (pull.ownGame ? isLibraryOwner : mine || isOwner)) || ownLibrary) }
 }

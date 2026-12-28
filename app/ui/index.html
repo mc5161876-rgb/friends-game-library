@@ -16,7 +16,8 @@
 <p id="status" role="status" hidden></p>
 <main>
   <section aria-labelledby="games-title">
-    <h2 id="games-title">Games</h2>
+    <div class="title-row"><h2 id="games-title">Games</h2><button id="add" class="quiet">Add a game</button></div>
+    <div id="adding" class="buttons" hidden></div>
     <div id="games"></div>
   </section>
   <section id="people-section" aria-labelledby="people-title" hidden>
@@ -51,19 +52,32 @@
   </section>
   <button id="post-link" class="quiet">Open the pull request on GitHub</button>
 </dialog>
+<dialog id="new-game" aria-labelledby="new-game-title">
+  <button class="quiet close">Close</button>
+  <h2 id="new-game-title">Add a game</h2>
+  <div id="new-game-form">
+    <label for="new-name">What's it called?</label>
+    <input id="new-name" maxlength="60" autocomplete="off">
+    <label for="new-wish">Where is it, or what should it be?</label>
+    <textarea id="new-wish" rows="3" placeholder="It's in my Downloads in a folder called frog racer"></textarea>
+    <p class="hint">Claude finds the files or makes the game, and gets it ready. You only press send. The game will be public once it's added.</p>
+    <p id="new-problem" class="problem" role="alert" hidden></p>
+    <div class="buttons"><button id="new-go" class="go">Open Claude</button></div>
+  </div>
+</dialog>
 <dialog id="change" aria-labelledby="change-title">
   <button class="quiet close">Close</button>
   <h2 id="change-title"></h2>
   <p id="change-finished" hidden></p>
   <div id="change-steps">
     <section>
-      <label for="wish">What do you want to change? Pick one small thing.</label>
-      <textarea id="wish" rows="2" placeholder="Make the missiles leave a longer smoke trail"></textarea>
+      <label for="wish" id="wish-label"></label>
+      <textarea id="wish" rows="2" ></textarea>
       <div class="buttons"><button id="change-claude" class="go">Open Claude</button></div>
-      <p class="hint">Press send in Claude, and it does the work on its own copy of the game. Nothing here can break the real one. Come back when it's done.</p>
+      <p id="wish-hint" class="hint"></p>
     </section>
     <section>
-      <h3>What's different so far</h3>
+      <h3 id="change-count-title"></h3>
       <p id="change-count" role="status"></p>
       <details id="change-details"><summary>See the files</summary>
         <ul id="change-files"></ul>

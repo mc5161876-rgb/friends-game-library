@@ -22,6 +22,10 @@ The app asks for your first name or a nickname the first time you open it. It op
 
 ## Add your game
 
+In the app, press **Add a game**. Say what it's called and where it is, or what it should be, and Claude gets it ready. Play it, then press **Send PR**. The app makes the cover, the card and the pull request for you.
+
+To do it without the app:
+
 1. Make a new folder inside `games`. Use lowercase letters and dashes, like `space-frogs`.
 2. Put your game's files in it. It has to be a game that runs in a web browser.
 3. Add a picture of the game, such as `cover.webp` or `cover.png`.
