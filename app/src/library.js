@@ -7,6 +7,7 @@ import { join } from 'node:path'
 
 export const REPO = 'mc5161876-rgb/friends-game-library'
 const DOWNLOADS_AT_ONCE = 6
+const COLORS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
 
 const gitHash = (data) => createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/')
@@ -30,6 +31,17 @@ export function readCard(text, files) {
   if (!local && !isHttps(card.url)) return null
   const { title, owner, description, cover } = card
   return { title, owner, description, cover, ...(local ? { start: card.start } : { url: card.url }) }
+}
+
+// A profile is people/github-name.json. Returns null when it's broken, and the app shows the GitHub name instead.
+export function readProfile(text) {
+  try {
+    const { name, color } = JSON.parse(text)
+    if (typeof name !== 'string' || !name.trim() || name.length > 20) return null
+    return { name: name.trim(), color: COLORS.includes(color) ? color : null }
+  } catch {
+    return null
+  }
 }
 
 // Turns a pull request into a news post, using the headings from the PR template.
@@ -71,7 +83,7 @@ export class Library {
   constructor({ folder, api = 'https://api.github.com', raw = 'https://raw.githubusercontent.com', repo = REPO }) {
     Object.assign(this, { folder, api, raw, repo })
     this.stateFile = join(folder, 'library.json')
-    this.state = { commit: null, games: {}, ready: {}, news: [] }
+    this.state = { commit: null, games: {}, people: {}, ready: {}, news: [] }
     this.downloads = new Map()
   }
 
@@ -137,7 +149,14 @@ export class Library {
     const { tree, truncated } = await this.ask(`git/trees/${commit}?recursive=1`)
     if (truncated) throw new Error('The library has grown too big to read in one go.')
     const folders = {}
+    const people = {}
     for (const { path, type, mode, sha, size } of tree) {
+      const [, login] = path.match(/^people\/([A-Za-z0-9-]+)\.json$/) ?? []
+      if (login && type === 'blob' && mode !== '120000') {
+        await this.download(commit, path, sha)
+        const profile = readProfile(await readFile(this.filePath(sha), 'utf8'))
+        if (profile) people[login.toLowerCase()] = { login, ...profile }
+      }
       const [, slug, file] = path.match(/^games\/([a-z0-9-]+)\/(.+)$/) ?? []
       if (slug && type === 'blob' && mode !== '120000') (folders[slug] ??= {})[file] = { hash: sha, size }
     }
@@ -151,6 +170,7 @@ export class Library {
       games[slug] = { ...card, commit, files }
     }
     this.state.games = games
+    this.state.people = people
     this.state.commit = commit
   }
 

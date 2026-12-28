@@ -64,6 +64,24 @@ for (const entry of entries) {
   if ('source' in card && !isHttps(card.source)) say('"source" should be a link that starts with https://')
 }
 
+// People's profiles. The file name is their GitHub name.
+const COLORS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
+const people = join(root, '../people')
+for (const file of existsSync(people) ? readdirSync(people) : []) {
+  if (file === 'README.md') continue
+  const say = (text) => problems.push(`people/${file}: ${text}`)
+  if (!/^[A-Za-z0-9-]+\.json$/.test(file)) say('name the file after your GitHub name, like sam123.json')
+  let profile
+  try {
+    profile = JSON.parse(readFileSync(join(people, file), 'utf8'))
+  } catch (error) {
+    say(`this file has a typo: ${error.message}`)
+    continue
+  }
+  if (typeof profile?.name !== 'string' || !profile.name.trim() || profile.name.length > 20) say('add a "name" of up to 20 letters')
+  if (profile?.color !== undefined && !COLORS.includes(profile.color)) say(`"color" can be ${COLORS.join(', ')}`)
+}
+
 if (problems.length) {
   console.error(`Found ${problems.length} thing(s) to fix:\n\n${problems.map((p) => `- ${p}`).join('\n')}`)
   process.exit(1)

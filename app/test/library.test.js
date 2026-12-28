@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { Library, readPost } from '../src/library.js'
+import { Library, readPost, readProfile } from '../src/library.js'
 import { sendGameFile } from '../src/serve.js'
 
 const hash = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex')
@@ -78,6 +78,15 @@ test('still plays offline, even when an update is only half known', async () => 
   offline = true
   await assert.rejects(again.refresh())
   assert.equal(again.state.games.frogs.title, 'Frogs')
+})
+
+test('reads profiles and ignores broken ones', async () => {
+  const library = await openLibrary()
+  setRepo('a1', { ...frogs, 'people/Sam-1.json': '{"name":" Sam ","color":"plum"}', 'people/bad.json': '{', 'people/README.md': 'x', 'people/deep/x.json': '{"name":"No"}' })
+  await library.refresh()
+  assert.deepEqual(library.state.people, { 'sam-1': { login: 'Sam-1', name: 'Sam', color: 'plum' } })
+  assert.deepEqual(readProfile('{"name":"Lee","color":"red;x"}'), { name: 'Lee', color: null })
+  for (const bad of ['{"name":""}', '{"name":5}', `{"name":"${'a'.repeat(21)}"}`, 'null']) assert.equal(readProfile(bad), null)
 })
 
 test('refuses damaged downloads', async () => {

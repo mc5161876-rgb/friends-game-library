@@ -9,12 +9,17 @@ const playing = new Map() // game folder name -> what its button says while it o
 const failed = new Map() // game folder name -> what went wrong
 let view = null
 
+// People are shown by first name when they have a profile, and by GitHub name when they don't.
+const profileOf = (login) => view.people[login.toLowerCase()]
+const nameOf = (login) => profileOf(login)?.name ?? login
+
 // Everyone keeps the same magnet colour, so you can spot who did what.
 const MAGNETS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
-function magnet(name) {
+function magnet(login) {
   let sum = 0
-  for (const letter of name.toLowerCase()) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0
-  const node = make('span', `magnet ${MAGNETS[sum % MAGNETS.length]}`, name[0].toUpperCase())
+  for (const letter of login.toLowerCase()) sum = (sum * 31 + letter.charCodeAt(0)) >>> 0
+  const color = profileOf(login)?.color ?? MAGNETS[sum % MAGNETS.length]
+  const node = make('span', `magnet ${color}`, [...nameOf(login)][0].toUpperCase())
   node.setAttribute('aria-hidden', 'true')
   return node
 }
@@ -49,7 +54,7 @@ function gameCard(game) {
   button.onclick = () => play(game)
   const title = make('h3', '', game.title)
   title.id = `title-${game.slug}`
-  text.append(title, make('p', 'by', `Made by ${game.owner}`), make('p', '', game.description), button)
+  text.append(title, make('p', 'by', `Made by ${nameOf(game.owner)}`), make('p', '', game.description), button)
   const note = gameNote(game)
   if (note) text.append(make('p', failed.has(game.slug) ? 'note wrong' : 'note', note))
   card.append(cover, text)
@@ -59,7 +64,7 @@ function gameCard(game) {
 function newsPost(post) {
   const item = make('button', 'post')
   const who = make('span', 'who')
-  who.append(magnet(post.author), make('span', '', `${friendlyTime(post.when)}, ${post.author} ${post.merged ? 'merged' : 'sent'} a pull request`))
+  who.append(magnet(post.author), make('span', '', `${friendlyTime(post.when)}, ${nameOf(post.author)} ${post.merged ? 'merged' : 'sent'} a pull request`))
   item.append(who)
   const picture = post.pictures.at(-1) // The last picture is usually the "after".
   if (picture) {
@@ -92,7 +97,7 @@ function paragraphs(text) {
 }
 
 function openPost(post) {
-  $('post-who').replaceChildren(magnet(post.author), `${friendlyTime(post.when)}, ${post.author} ${post.merged ? 'merged' : 'sent'} pull request ${post.number}`)
+  $('post-who').replaceChildren(magnet(post.author), `${friendlyTime(post.when)}, ${nameOf(post.author)} ${post.merged ? 'merged' : 'sent'} pull request ${post.number}`)
   $('post-title').textContent = post.headline
   $('post-pictures').replaceChildren(
     ...post.pictures.map((picture) => {
@@ -114,17 +119,45 @@ function openPost(post) {
   $('post').showModal()
 }
 
+function personButton(person) {
+  const button = make('button', 'person')
+  button.append(magnet(person.login), make('span', '', person.name))
+  button.onclick = () => openPerson(person)
+  return button
+}
+
+function openPerson(person) {
+  const same = (login) => login.toLowerCase() === person.login.toLowerCase()
+  $('person-name').replaceChildren(magnet(person.login), person.name)
+  $('person-login').textContent = `${person.login} on GitHub`
+  const stuff = []
+  const add = (title, items) => {
+    if (!items.length) return
+    const list = make('ul')
+    list.append(...items.map((text) => make('li', '', text)))
+    stuff.push(make('h3', '', title), list)
+  }
+  add('Games', view.games.filter((game) => same(game.owner)).map((game) => game.title))
+  add('Lately', view.news.filter((post) => same(post.author)).slice(0, 8).map((post) => `${friendlyTime(post.when)}: ${post.headline}`))
+  if (!stuff.length) stuff.push(make('p', 'empty', `${person.name} hasn't added anything yet.`))
+  $('person-stuff').replaceChildren(...stuff)
+  $('person').showModal()
+}
+
 function draw() {
   if (!view) return
-  const { games, news, problem, loading, update } = view
+  const { games, people, news, problem, loading, update } = view
   const focused = document.activeElement?.dataset?.slug
   $('games').replaceChildren(...games.map(gameCard))
   if (!games.length) $('games').append(make('p', 'empty', loading ? 'Getting the games' : 'No games yet.'))
   if (focused) document.querySelector(`[data-slug="${focused}"]`)?.focus()
-  const newsKey = JSON.stringify([news, new Date().getHours()])
+  const newsKey = JSON.stringify([news, people, new Date().getHours()])
   if ($('news').dataset.key !== newsKey) {
     $('news').dataset.key = newsKey
     $('news').replaceChildren(...news.map(newsPost))
+    const everyone = Object.values(people).sort((a, b) => a.name.localeCompare(b.name))
+    $('people').replaceChildren(...everyone.map(personButton))
+    $('people-section').hidden = !everyone.length
     if (!news.length) $('news').append(make('p', 'empty', 'Nothing here yet. When someone changes a game, it shows up here with pictures.'))
   }
   $('status').hidden = !problem
@@ -137,8 +170,8 @@ function draw() {
 
 $('refresh').onclick = () => window.library.refresh()
 $('update').onclick = () => window.library.update()
-$('post-close').onclick = () => $('post').close()
-$('post').onclick = (event) => event.target === $('post') && $('post').close()
+for (const dialog of document.querySelectorAll('dialog'))
+  dialog.onclick = (event) => (event.target === dialog || event.target.matches('.close')) && dialog.close()
 window.library.onView((next) => {
   view = next
   draw()

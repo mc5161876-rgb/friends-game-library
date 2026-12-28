@@ -18,18 +18,28 @@
     <h2 id="games-title">Games</h2>
     <div id="games"></div>
   </section>
+  <section id="people-section" aria-labelledby="people-title" hidden>
+    <h2 id="people-title">Who makes them</h2>
+    <div id="people"></div>
+  </section>
   <section aria-labelledby="news-title">
     <h2 id="news-title">What everyone's been up to</h2>
     <div id="news"></div>
   </section>
 </main>
 <dialog id="post" aria-labelledby="post-title">
-  <button id="post-close" class="quiet">Close</button>
+  <button class="quiet close">Close</button>
   <p id="post-who"></p>
   <h2 id="post-title"></h2>
   <div id="post-pictures"></div>
   <div id="post-text"></div>
   <button id="post-link" class="quiet">Open the pull request on GitHub</button>
+</dialog>
+<dialog id="person" aria-labelledby="person-name">
+  <button class="quiet close">Close</button>
+  <h2 id="person-name"></h2>
+  <p id="person-login"></p>
+  <div id="person-stuff"></div>
 </dialog>
 <script src="time.js"></script>
 <script src="app.js"></script>

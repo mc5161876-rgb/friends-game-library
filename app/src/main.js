@@ -34,7 +34,7 @@ let update = null // null, 'install' (Windows, downloaded) or 'download' (Mac)
 const openLink = (url) => isHttps(url) && shell.openExternal(url)
 
 function view() {
-  const { games, news, ready } = library.state
+  const { games, people, news, ready } = library.state
   return {
     games: Object.entries(games).map(([slug, game]) => ({
       slug,
@@ -46,6 +46,7 @@ function view() {
       downloaded: Boolean(ready[slug]),
       size: Object.values(game.files).reduce((sum, file) => sum + file.size, 0),
     })),
+    people,
     news,
     problem,
     loading: Boolean(refreshing),
