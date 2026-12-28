@@ -111,8 +111,8 @@ export class GitHub {
     })
   }
 
-  async read(path) {
-    const url = `${this.api}/repos/${this.repo}/${path}`
+  async read(path, repo = this.repo) {
+    const url = `${this.api}/repos/${repo}${path && `/${path}`}`
     let response = await this.send('GET', url, await this.token())
     if (response.status === 401 && this.saved) {
       await this.signOut()
@@ -124,10 +124,10 @@ export class GitHub {
     return response.json()
   }
 
-  async write(method, path, body) {
+  async write(method, path, body, repo = this.repo) {
     const token = await this.token()
     if (!token) throw new Error('Sign in with GitHub first.')
-    const response = await this.send(method, `${this.api}/repos/${this.repo}/${path}`, token, body)
+    const response = await this.send(method, `${this.api}/repos/${repo}/${path}`, token, body)
     if (response.ok) return response.status === 204 ? null : response.json()
     const { message = '' } = await response.json().catch(() => ({}))
     if (response.status === 401) {

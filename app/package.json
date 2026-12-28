@@ -9,7 +9,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/library.test.js test/github.test.js test/changes.test.js test/time.test.js",
+    "test": "node --test test/library.test.js test/github.test.js test/changes.test.js test/run.test.js test/time.test.js",
     "dist": "electron-builder"
   },
   "build": {
@@ -48,6 +48,8 @@
   "dependencies": {
     "@fontsource-variable/grandstander": "^6.0.1",
     "@fontsource/atkinson-hyperlegible": "^6.0.0",
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "ignore": "^7.0.18",
+    "tar": "^8.2.3"
   }
 }

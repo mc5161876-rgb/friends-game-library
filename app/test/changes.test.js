@@ -173,6 +173,46 @@ test('adds a new game: fills in the owner and cover, and puts it on the newest v
   assert.deepEqual(commits(), [['newest'], [head, 'newest']])
 })
 
+test("changes a game in its own repo, and leaves out what the game's .gitignore says", async () => {
+  const { changes, library, calls } = await setUp()
+  const source = { 'server.js': 'start()', '.gitignore': 'results/\n*.log\n' }
+  const tree = Object.entries(source).map(([path, text]) => ({ path, type: 'blob', mode: '100644', sha: gitHash(Buffer.from(text)), size: text.length }))
+  for (const text of Object.values(source)) await library.keepFile(gitHash(Buffer.from(text)), text)
+  library.state.games.duel = { title: 'Duel', owner: 'sam', cover: 'c', url: 'https://duel.example/', code: { repo: 'sam/duel', run: 'server.js' } }
+  const asked = []
+  const { read } = library.github
+  library.github.read = async (path, repo) => {
+    asked.push([repo, path])
+    if (path === 'commits/main') throw new Error('offline')
+    if (path === 'commits/HEAD') return { sha: 'tip' }
+    if (path.startsWith('git/trees/')) return { tree }
+    if (path === '') return { default_branch: 'trunk' }
+    return read(path)
+  }
+  const repos = []
+  const { write } = library.github
+  library.github.write = async function (method, path, body, repo) { repos.push([`${method} ${path}`, repo]); return write.call(this, method, path, body) }
+  await changes.start('duel')
+  const at = (path) => join(changes.get('duel').dir, 'game', path)
+  await writeFile(at('server.js'), 'start(2)')
+  await writeFile(at('debug.log'), 'x')
+  await mkdir(at('results'))
+  await writeFile(at('results/shot.png'), 'x')
+  assert.deepEqual((await changes.different('duel')).map(({ path }) => path), ['server.js'])
+  assert.deepEqual(await changes.playable('duel'), { title: 'Duel', run: 'server.js', folder: join(changes.get('duel').dir, 'game') })
+  await changes.keepPicture('duel', 'after', 'picture', { version: await changes.version('duel'), chosen: false })
+  await changes.send('duel', form)
+  assert.deepEqual(calls.find(([call]) => call === 'POST git/trees')[1].tree.map(({ path }) => path), ['server.js'])
+  assert.equal(calls.find(([call]) => call === 'POST pulls')[1].base, 'trunk')
+  // The change goes to the game's repo, and the pictures to the library.
+  assert.deepEqual(repos.map(([call, repo]) => [call, repo ?? 'me/lib']), [
+    ['POST git/blobs', 'sam/duel'], ['POST git/trees', 'sam/duel'], ['POST git/commits', 'sam/duel'], ['POST git/refs', 'sam/duel'],
+    ['POST git/blobs', 'me/lib'], ['POST git/trees', 'me/lib'], ['POST git/commits', 'me/lib'], ['PATCH git/refs/heads/proof', 'me/lib'],
+    ['POST pulls', 'sam/duel'],
+  ])
+  assert.ok(asked.some(([repo, path]) => repo === 'sam/duel' && path === 'git/commits/tip'))
+})
+
 test('never writes outside the folder', () => {
   for (const path of ['../a', 'a/../../b', '..\\a', 'C:\\a']) assert.throws(() => inside(join(tmpdir(), 'x'), path), /safe/)
 })

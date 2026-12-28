@@ -24,12 +24,12 @@ function magnet(login) {
   return node
 }
 
-async function play(game) {
+async function play(game, here) {
   if (playing.has(game.slug)) return
   failed.delete(game.slug)
-  playing.set(game.slug, game.online ? 'Waking up' : 'Opening')
+  playing.set(game.slug, game.online && !here ? 'Waking up' : 'Opening')
   draw()
-  const problem = await window.library.play(game.slug)
+  const problem = await (here ? window.library.playHere(game.slug) : window.library.play(game.slug))
   playing.delete(game.slug)
   if (problem) failed.set(game.slug, problem)
   draw()
@@ -56,7 +56,7 @@ function gameCard(game) {
   title.id = `title-${game.slug}`
   const buttons = make('div', 'game-buttons')
   buttons.append(button)
-  if (!game.online) {
+  if (!game.online || game.runs) {
     const change = make('button', 'change', playing.get(`change-${game.slug}`) ?? (game.changing ? 'Keep changing it' : 'Change this game'))
     change.dataset.slug = `change-${game.slug}`
     change.setAttribute('aria-describedby', `title-${game.slug}`)
@@ -66,6 +66,12 @@ function gameCard(game) {
   text.append(title, make('p', 'by', `Made by ${nameOf(game.owner)}`), make('p', '', game.description), buttons)
   const note = gameNote(game)
   if (note) text.append(make('p', failed.has(game.slug) ? 'note wrong' : 'note', note))
+  if (failed.has(game.slug) && game.runs) {
+    const here = make('button', 'change here', 'Play by yourself')
+    here.dataset.slug = `here-${game.slug}`
+    here.onclick = () => play(game, true)
+    text.append(here, make('p', 'note', 'The first time downloads the whole game, so it can take a few minutes.'))
+  }
   card.append(cover, text)
   return card
 }
@@ -126,7 +132,7 @@ function openPost(post) {
   $('post-text').replaceChildren(...text)
   $('post-link').onclick = () => window.library.openLink(post.link)
   $('pull-words').value = ''
-  drawPull((pull = { number: post.number, loading: true }))
+  drawPull((pull = { number: post.number, repo: post.repo, loading: true }))
   loadPull()
   $('post').showModal()
 }
@@ -137,11 +143,14 @@ let busy = false
 const isMe = (login) => login.toLowerCase() === view.account.login?.toLowerCase()
 const list = (logins) => new Intl.ListFormat('en').format(logins.map((login) => (isMe(login) ? 'you' : nameOf(login))))
 
+const samePull = ({ number, repo }) => pull?.number === number && pull.repo === repo
+
 async function loadPull(problem) {
-  const { number } = pull
-  const next = await window.library.pull(number)
-  if (pull?.number !== number) return
-  pull = { ...next, number, problem: problem ?? next.problem }
+  const from = pull
+  const { number, repo } = from
+  const next = await window.library.pull(from)
+  if (!samePull(from)) return
+  pull = { ...next, number, repo, problem: problem ?? next.problem }
   drawPull()
 }
 
@@ -167,10 +176,10 @@ function drawPull() {
       if (playing.has(key)) return
       playing.set(key, 'Opening')
       drawPull()
-      const { number } = pull
-      const problem = await window.library.playPull(number, pull.sha, slug)
+      const from = pull
+      const problem = await window.library.playPull(from, slug)
       playing.delete(key)
-      if (pull?.number !== number) return
+      if (!samePull(from)) return
       pull.problem = problem
       drawPull()
     }
@@ -197,7 +206,7 @@ function drawPull() {
   merge.onclick = () => {
     const yes = make('button', 'go', 'Yes, merge it')
     const no = make('button', 'quiet', 'Not yet')
-    yes.onclick = () => act(() => window.library.merge(pull.number, pull.sha))
+    yes.onclick = () => act(() => window.library.merge(pull))
     no.onclick = drawPull
     $('pull-merge').replaceChildren(make('p', '', 'This becomes the version everyone plays.'), yes, no)
     yes.focus()
@@ -210,9 +219,9 @@ async function act(work) {
   if (busy) return
   busy = true
   $('pull').setAttribute('aria-busy', 'true')
-  const { number } = pull
+  const from = pull
   const problem = await work()
-  if (pull?.number === number) {
+  if (samePull(from)) {
     if (!problem) $('pull-words').value = ''
     await loadPull(problem)
   }
@@ -511,10 +520,10 @@ $('sign-in-go').onclick = () => (view.account.problem ? openSignIn() : window.li
 $('sign-in-cancel').onclick = () => $('sign-in').close()
 $('sign-in').onclose = () => !view.account.login && window.library.cancelSignIn()
 $('pull-send').onclick = () => {
-  if ($('pull-words').value.trim()) act(() => window.library.comment(pull.number, $('pull-words').value))
+  if ($('pull-words').value.trim()) act(() => window.library.comment(pull, $('pull-words').value))
 }
-$('pull-approve').onclick = () => act(() => window.library.review(pull.number, pull.sha, true, $('pull-words').value))
-$('pull-changes').onclick = () => act(() => window.library.review(pull.number, pull.sha, false, $('pull-words').value))
+$('pull-approve').onclick = () => act(() => window.library.review(pull, true, $('pull-words').value))
+$('pull-changes').onclick = () => act(() => window.library.review(pull, false, $('pull-words').value))
 $('pull-sign-in').onclick = openSignIn
 $('add').onclick = () => {
   $('new-problem').hidden = true
