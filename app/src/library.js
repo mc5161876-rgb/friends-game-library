@@ -4,11 +4,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { GitHub } from './github.js'
 
 export const REPO = 'mc5161876-rgb/friends-game-library'
 const DOWNLOADS_AT_ONCE = 6
 const PROFILE_TITLE = 'My profile'
 const MOST_PAGES = 10
+// How GitHub describes people who can add to this repo.
+export const INVITED = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']
 const COLORS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
 
 const gitHash = (data) => createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
@@ -43,7 +46,7 @@ export function readProfile(issue) {
   const name = cleanName(line('Name'))
   if (!name) return null
   const color = COLORS.includes(line('Color')) ? line('Color') : null
-  const invited = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'].includes(issue.author_association)
+  const invited = INVITED.includes(issue.author_association)
   return { login: issue.user.login, name, color, number: issue.number, code: line('App code'), open: issue.state === 'open', invited }
 }
 
@@ -77,7 +80,7 @@ export function readPost(pull) {
   }
 }
 
-function plain(markdown) {
+export function plain(markdown) {
   return markdown
     .split(/\n🤖 Generated with /)[0]
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -88,8 +91,8 @@ function plain(markdown) {
 }
 
 export class Library {
-  constructor({ folder, api = 'https://api.github.com', raw = 'https://raw.githubusercontent.com', repo = REPO }) {
-    Object.assign(this, { folder, api, raw, repo })
+  constructor({ folder, raw = 'https://raw.githubusercontent.com', repo = REPO, github = new GitHub({ repo }) }) {
+    Object.assign(this, { folder, raw, repo, github })
     this.stateFile = join(folder, 'library.json')
     this.state = { commit: null, games: {}, profiles: {}, me: null, ready: {}, news: [] }
     this.downloads = new Map()
@@ -115,15 +118,8 @@ export class Library {
     return join(this.folder, 'files', hash)
   }
 
-  async ask(path) {
-    const response = await fetch(`${this.api}/repos/${this.repo}/${path}`, {
-      headers: { accept: 'application/vnd.github+json', 'user-agent': 'friends-game-library' },
-      signal: AbortSignal.timeout(20_000),
-    })
-    if (response.status === 403 || response.status === 429) throw new Error('GitHub is busy. Try again in a few minutes.')
-    if (response.status === 404) throw new Error("The library isn't public on GitHub yet.")
-    if (!response.ok) throw new Error(`GitHub had a problem (${response.status}). Try again later.`)
-    return response.json()
+  ask(path) {
+    return this.github.read(path)
   }
 
   // The same file can be wanted twice at once, so share the download.
@@ -146,7 +142,7 @@ export class Library {
 
   async refresh() {
     const [commit] = await Promise.all([this.ask('commits/main'), this.readActivity()])
-    if (commit.sha !== this.state.commit) await this.readGames(commit.sha)
+    if (commit.sha !== this.state.commit) Object.assign(this.state, { games: await this.readGames(commit.sha), commit: commit.sha })
     await this.save()
   }
 
@@ -158,7 +154,7 @@ export class Library {
     for (let page = 1; page <= (this.readEverything ? MOST_PAGES : 1); page++) {
       const items = await this.ask(`issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}`)
       news ??= items
-        .filter((item) => item.pull_request?.merged_at || (item.pull_request && item.state === 'open' && !item.draft))
+        .filter((item) => item.pull_request?.merged_at || (item.pull_request && item.state === 'open' && !item.draft && INVITED.includes(item.author_association)))
         .map(readPost)
         .sort((a, b) => b.when.localeCompare(a.when))
       for (const profile of items.map(readProfile)) {
@@ -200,10 +196,19 @@ export class Library {
     return this.sharePage()
   }
 
+  // The same thing for someone who is signed in, without the trip to GitHub.
+  async sendName() {
+    await this.github.write('POST', 'issues', this.profileIssue())
+  }
+
   sharePage() {
+    return `https://github.com/${this.repo}/issues/new?${new URLSearchParams(this.profileIssue())}`
+  }
+
+  profileIssue() {
     const { name, color, code } = this.state.me
     const body = `Name: ${name}\nColor: ${color}\nApp code: ${code}\n\nThis shows my name in the Friends Game Library app. Anyone can see it here. Closing this issue takes my name out of the app.`
-    return `https://github.com/${this.repo}/issues/new?${new URLSearchParams({ title: PROFILE_TITLE, body })}`
+    return { title: PROFILE_TITLE, body }
   }
 
   async readGames(commit) {
@@ -223,15 +228,36 @@ export class Library {
       await this.download(commit, `games/${slug}/${card.cover}`, files[card.cover].hash)
       games[slug] = { ...card, commit, files }
     }
-    this.state.games = games
-    this.state.commit = commit
+    return games
   }
 
   // Makes the newest version ready to play. Offline, the last version that finished downloading still works.
   async prepare(slug, onProgress = () => {}) {
     const game = this.state.games[slug]
     if (!game) throw new Error("That game isn't in the library any more.")
-    if (game.url) return game
+    try {
+      await this.fetchGame(slug, game, onProgress)
+    } catch (error) {
+      if (this.state.ready[slug]) return this.state.ready[slug]
+      throw error
+    }
+    if (!game.url) {
+      this.state.ready[slug] = game
+      await this.save()
+    }
+    return game
+  }
+
+  // Gets the version of a game from a pull request.
+  async prepareFrom(commit, slug, onProgress) {
+    const game = (await this.readGames(commit))[slug]
+    if (!game) throw new Error("This version of the game can't be played. Its game.json may be broken, or the game was deleted.")
+    await this.fetchGame(slug, game, onProgress)
+    return game
+  }
+
+  async fetchGame(slug, game, onProgress = () => {}) {
+    if (game.url) return
     const files = Object.entries(game.files)
     const total = files.reduce((sum, [, file]) => sum + file.size, 0)
     let done = 0
@@ -246,12 +272,6 @@ export class Library {
     }
     const results = await Promise.allSettled(Array.from({ length: DOWNLOADS_AT_ONCE }, worker))
     const failed = results.find((result) => result.status === 'rejected')
-    if (failed) {
-      if (this.state.ready[slug]) return this.state.ready[slug]
-      throw failed.reason
-    }
-    this.state.ready[slug] = game
-    await this.save()
-    return game
+    if (failed) throw failed.reason
   }
 }
