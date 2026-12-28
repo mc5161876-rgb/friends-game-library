@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' cover: https://github.com https://*.githubusercontent.com https://*.s3.amazonaws.com">
+<title>Friends Game Library</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Friends Game Library</h1>
+  <button id="update" class="quiet" hidden></button>
+  <button id="refresh" class="quiet">Check for new stuff</button>
+</header>
+<p id="status" role="status" hidden></p>
+<main>
+  <section aria-labelledby="games-title">
+    <h2 id="games-title">Games</h2>
+    <div id="games"></div>
+  </section>
+  <section aria-labelledby="news-title">
+    <h2 id="news-title">What everyone's been up to</h2>
+    <div id="news"></div>
+  </section>
+</main>
+<dialog id="post" aria-labelledby="post-title">
+  <button id="post-close" class="quiet">Close</button>
+  <p id="post-who"></p>
+  <h2 id="post-title"></h2>
+  <div id="post-pictures"></div>
+  <div id="post-text"></div>
+  <button id="post-link" class="quiet">Open the pull request on GitHub</button>
+</dialog>
+<script src="time.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

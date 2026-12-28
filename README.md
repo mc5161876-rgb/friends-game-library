@@ -9,7 +9,11 @@ Games we made, all in one place.
 
 Want to add a game or change one? Read [how to contribute](CONTRIBUTING.md). It assumes you have never used GitHub.
 
-## Play a game from this repo
+## Get the app
+
+The app shows every game and lets you play with one click. See [how to install it](app/README.md).
+
+## Play a game without the app
 
 You need [Node.js](https://nodejs.org). In this folder, run `npx serve games/fox-two`, then open the address it prints. Opening `index.html` by double-clicking won't work.
 
