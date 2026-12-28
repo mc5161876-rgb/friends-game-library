@@ -4,18 +4,20 @@ import { INVITED, plain } from './library.js'
 const same = (a, b) => a.toLowerCase() === b.toLowerCase()
 export const gameOf = (path) => path.match(/^games\/([a-z0-9-]+)\/./)?.[1] ?? null
 
-export async function readPull(library, number) {
-  const pull = await library.ask(`pulls/${number}`)
+export async function readPull(library, number, repo = library.repo) {
+  const ask = (path) => library.ask(path, repo)
+  const pull = await ask(`pulls/${number}`)
   const [files, comments, reviews, { check_runs: runs }] = await Promise.all([
-    library.ask(`pulls/${number}/files?per_page=100`),
-    library.ask(`issues/${number}/comments?per_page=100`),
-    library.ask(`pulls/${number}/reviews?per_page=100`),
-    library.ask(`commits/${pull.head.sha}/check-runs?per_page=100`),
+    ask(`pulls/${number}/files?per_page=100`),
+    ask(`issues/${number}/comments?per_page=100`),
+    ask(`pulls/${number}/reviews?per_page=100`),
+    ask(`commits/${pull.head.sha}/check-runs?per_page=100`),
   ])
   const paths = files.flatMap((file) => [file.filename, file.previous_filename]).filter(Boolean)
-  const slugs = [...new Set(paths.map(gameOf))]
   const { games } = library.state
-  const [libraryOwner] = library.repo.split('/')
+  // A game with its own repo owns everything in there.
+  const slugs = repo === library.repo ? [...new Set(paths.map(gameOf))] : Object.keys(games).filter((slug) => games[slug].code?.repo === repo)
+  const [libraryOwner] = repo.split('/')
   // The same people .github/CODEOWNERS asks: each game's owner, and the library's owner for everything else.
   // Nobody can approve their own pull request, so the library's owner looks at those.
   const reviewer = (slug) => (games[slug] && !same(games[slug].owner, pull.user.login) ? games[slug].owner : libraryOwner)
@@ -36,6 +38,7 @@ export async function readPull(library, number) {
   const finished = runs.every((run) => run.status === 'completed')
   const good = runs.every((run) => ['success', 'neutral', 'skipped'].includes(run.conclusion))
   return {
+    repo,
     number,
     sha: pull.head.sha,
     author: pull.user.login,
@@ -45,10 +48,10 @@ export async function readPull(library, number) {
     ownGame: slugs.some((slug) => games[slug] && same(games[slug].owner, pull.user.login)),
     approved: said('APPROVED'),
     wantsChanges: said('CHANGES_REQUESTED'),
-    checks: !runs.length || !finished ? 'running' : good ? 'passed' : 'failed',
+    checks: !finished ? 'running' : good ? 'passed' : 'failed',
     conflict: pull.mergeable === false,
     // Only branches in this repo, because only invited people can make those.
-    games: pull.head.repo?.full_name === library.repo ? slugs.filter(Boolean).map((slug) => ({ slug, title: games[slug]?.title ?? slug })) : [],
+    games: pull.head.repo?.full_name === repo ? slugs.filter(Boolean).map((slug) => ({ slug, title: games[slug]?.title ?? slug })) : [],
     files: files.map((file) => ({ path: file.filename, did: { added: 'new', removed: 'deleted' }[file.status] ?? 'changed' })),
     more: pull.changed_files > files.length ? pull.changed_files - files.length : 0,
     chat,

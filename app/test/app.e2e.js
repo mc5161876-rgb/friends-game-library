@@ -1,6 +1,7 @@
 // Opens the real app against a pretend GitHub that serves this repo. Run with: node test/app.e2e.js [folder for screenshots]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -61,6 +62,23 @@ page4['contents/.github/CODEOWNERS'] = () => ({ content: Buffer.from('* @mc51618
 page4['git/ref/heads/proof'] = () => ({ object: { sha: 'a'.repeat(40) } })
 page4['pulls/12'] = () => ({ state: 'open' })
 const mine = mkdtempSync(join(tmpdir(), 'library-changes-'))
+// Breakline lives in its own repo and needs a server. This is a tiny stand-in for it.
+const hash = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex')
+const breakline = {
+  'server.js': `const { createServer } = require('node:http')
+createServer((_, response) => response.writeHead(200, { 'content-type': 'text/html' }).end('<title>x</title><h1>Tiny Breakline</h1>')).listen(process.env.PORT, '127.0.0.1')`,
+  'README.md': 'Tiny',
+}
+const breaklineSha = 'd'.repeat(40)
+const breaklinePull = { ...pull(1, 'example-lee', false, 2, 'Breakline has a bigger scoreboard.'), html_url: 'https://github.com/mc5161876-rgb/breakline/pull/1' }
+const breaklineApi = {
+  '/commits/HEAD': () => ({ sha: breaklineSha }),
+  [`/git/trees/${breaklineSha}`]: () => ({ tree: Object.entries(breakline).map(([path, text]) => ({ path, type: 'blob', mode: '100644', sha: hash(text), size: text.length })) }),
+  '/issues': () => [breaklinePull],
+  '/pulls/1': () => ({ state: 'open', head: { sha: breaklineSha, repo: { full_name: 'mc5161876-rgb/breakline' } }, user: { login: 'example-lee' }, mergeable: true, changed_files: 1 }),
+  '/pulls/1/files': () => [{ filename: 'server.js', status: 'modified' }],
+  '/issues/1/comments': () => [], '/pulls/1/reviews': () => [], [`/commits/${breaklineSha}/check-runs`]: () => ({ check_runs: [] }),
+}
 let typedCode = false
 const server = createServer(async (request, response) => {
   const path = decodeURIComponent(request.url)
@@ -75,6 +93,8 @@ const server = createServer(async (request, response) => {
     return response.end(JSON.stringify({ sha: 'b'.repeat(40), number: 12 }))
   }
   if (part.startsWith('git/commits/')) return response.end(JSON.stringify({ tree: { sha: 'c'.repeat(40) } }))
+  const inBreakline = path.split('?')[0].match(/^(\/repos)?\/mc5161876-rgb\/breakline(\/.*)$/)
+  if (inBreakline) return response.end(inBreakline[1] ? JSON.stringify(breaklineApi[inBreakline[2]]()) : breakline[inBreakline[2].split('/').slice(2).join('/')])
   if (path === '/user') return response.end(JSON.stringify({ login: me, id: 1 }))
   if (page4[part]) return response.end(JSON.stringify(page4[part]()))
   if (part.startsWith('pulls/')) return response.writeHead(404).end('{}')
@@ -91,7 +111,7 @@ const drawing = process.platform === 'darwin' ? [] : ['--use-gl=angle', '--use-a
 const electron = await _electron.launch({
   executablePath: require('electron'),
   args: ['--no-sandbox', ...drawing, app],
-  env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base, LIBRARY_WEB: base, LIBRARY_CLIENT_ID: 'test', LIBRARY_CHANGES: mine },
+  env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base, LIBRARY_ARCHIVES: base, LIBRARY_WEB: base, LIBRARY_CLIENT_ID: 'test', LIBRARY_CHANGES: mine },
 })
 try {
   await electron.context().route('https://github.com/**', (route) => route.fulfill({ path: join(app, '../games/fox-two/cover.webp') }))
@@ -115,10 +135,10 @@ try {
   await page.getByText("You're in, Mia").waitFor()
   await page.getByRole('button', { name: 'Done' }).click()
   assert.deepEqual(await page.locator('.game h3').allTextContents(), ['Breakline', 'Fox Two'])
-  assert.equal(await page.locator('.post').count(), 4)
+  assert.equal(await page.locator('.post').count(), 5)
   await page.waitForFunction(() => [...document.images].every((image) => image.complete && image.naturalWidth))
   if (shots) await page.screenshot({ path: join(shots, 'home.png'), fullPage: true })
-  await page.locator('.post').nth(1).click()
+  await page.locator('.post', { hasText: 'loads in 4 seconds' }).click()
   assert.match(await page.locator('#post').innerText(), /Played three rounds/)
   if (shots) await page.screenshot({ path: join(shots, 'post.png') })
   await page.locator('#post .close').click()
@@ -145,7 +165,7 @@ try {
   await page.getByRole('button', { name: 'Merge', exact: true }).click()
   if (shots) await page.screenshot({ path: join(shots, 'merge.png') })
   await page.getByRole('button', { name: 'Yes, merge it' }).click()
-  await page.locator('.post .stamp').waitFor({ state: 'detached' })
+  await page.locator('.post', { hasText: 'snowstorm' }).locator('.stamp').waitFor({ state: 'detached' })
   await page.locator('#post .close').click()
 
   await page.getByRole('button', { name: 'Sam', exact: true }).click()
@@ -159,6 +179,23 @@ try {
   await page.getByText("Breakline's server is offline").waitFor()
   assert.equal(await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
   if (shots) await page.screenshot({ path: join(shots, 'offline.png') })
+
+  // It still runs on this computer, with its own little server, and so does a friend's version of it.
+  const runs = async (button) => {
+    const opening = electron.waitForEvent('window')
+    await button.click()
+    const window = await opening
+    await window.getByText('Tiny Breakline').waitFor()
+    assert.equal(new URL(window.url()).hostname, '127.0.0.1')
+    const { href } = new URL(window.url())
+    await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('http://127.0.0.1')).close())
+    await assert.doesNotReject(async () => { for (let tries = 0; tries < 50; tries++) { if (!(await fetch(href).catch(() => null))) return; await new Promise((done) => setTimeout(done, 100)) } throw new Error('The server is still running') })
+  }
+  await runs(page.getByRole('button', { name: 'Play by yourself' }))
+  await page.locator('.post', { hasText: 'bigger scoreboard' }).click()
+  await page.getByText('Waiting for you to approve.').waitFor()
+  await runs(page.getByRole('button', { name: 'Play this version' }))
+  await page.locator('#post .close').click()
 
   const opened = electron.waitForEvent('window')
   await page.locator('[data-slug="fox-two"]').click()
@@ -196,7 +233,7 @@ try {
 
   // Change a game: Claude opens on a copy, the app shows what's different, and it all becomes a pull request.
   await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
-  await page.getByRole('button', { name: 'Change this game' }).click()
+  await page.locator('[data-slug="change-fox-two"]').click()
   await page.getByText('Nothing yet. When Claude is done').waitFor()
   await page.locator('#wish').fill('Make the menu title say Fox Three')
   await page.getByRole('button', { name: 'Open Claude' }).click()

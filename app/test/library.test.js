@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { create } from 'tar'
 import { GitHub } from '../src/github.js'
 import { Library, readPost, readProfile } from '../src/library.js'
 import { sendGameFile } from '../src/serve.js'
@@ -12,7 +13,7 @@ import { sendGameFile } from '../src/serve.js'
 const hash = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex')
 const card = (extra) => JSON.stringify({ title: 'Frogs', owner: 'sam', description: 'Hop.', cover: 'cover.png', start: 'index.html', ...extra })
 
-let server, base, repo, offline, requests, issues
+let server, base, repo, offline, requests, issues, archive
 const setRepo = (commit, files) => (repo = { commit, files })
 
 before(async () => {
@@ -20,7 +21,8 @@ before(async () => {
     requests.push(request.url)
     if (offline) return request.socket.destroy()
     const send = (data) => response.end(typeof data === 'string' ? data : JSON.stringify(data))
-    if (request.url === '/repos/me/lib/commits/main') return send({ sha: repo.commit })
+    if (request.url.startsWith('/me/lib/tar.gz/')) return response.end(archive)
+    if (request.url === '/repos/me/lib/commits/main' || request.url === '/repos/me/lib/commits/HEAD') return send({ sha: repo.commit })
     if (request.url.startsWith('/repos/me/lib/issues')) return send(issues)
     if (request.url.startsWith('/repos/me/lib/git/trees/'))
       return send({ tree: Object.entries(repo.files).map(([path, text]) => ({ path, type: 'blob', mode: '100644', sha: hash(text), size: text.length })) })
@@ -38,7 +40,7 @@ async function openLibrary(folder) {
   requests = []
   issues = []
   offline = false
-  const library = new Library({ folder: folder ?? (await mkdtemp(join(tmpdir(), 'library-'))), raw: base, repo: 'me/lib', github: new GitHub({ api: base, repo: 'me/lib' }) })
+  const library = new Library({ folder: folder ?? (await mkdtemp(join(tmpdir(), 'library-'))), raw: base, archives: base, repo: 'me/lib', github: new GitHub({ api: base, repo: 'me/lib' }) })
   await library.open()
   return library
 }
@@ -113,6 +115,27 @@ test('follows a name from typing it to everyone seeing it', async () => {
   await library.readActivity()
   assert.deepEqual(library.me(), { status: 'shared', name: 'Zoë B&=', color: 'plum', login: 'zoe' })
   assert.equal((await openLibrary(library.folder)).me().name, 'Zoë B&=')
+})
+
+test('gets the code of a big game in one download, and only what is missing after that', async () => {
+  const library = await openLibrary()
+  const files = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`src/part-${index}.js`, `part ${index}`]))
+  const folder = await mkdtemp(join(tmpdir(), 'archive-'))
+  await mkdir(join(folder, 'duel-tip/src'), { recursive: true })
+  for (const [path, text] of Object.entries(files)) await writeFile(join(folder, 'duel-tip', path), path === 'src/part-3.js' ? 'something else' : text)
+  await create({ cwd: folder, file: join(folder, 'all.tgz'), gzip: true }, ['duel-tip'])
+  archive = await readFile(join(folder, 'all.tgz'))
+  setRepo('a1', { ...frogs, 'games/duel/game.json': card({ start: undefined, url: 'https://duel.example/', source: 'https://github.com/me/lib', run: 'server.js' }), 'games/duel/cover.png': 'pic' })
+  await library.refresh()
+  assert.deepEqual(library.state.games.duel.code, { repo: 'me/lib', run: 'server.js' })
+  setRepo('tip', files)
+  const progress = []
+  const game = await library.prepareCode('duel', null, (part) => progress.push(part))
+  assert.equal(await readFile(library.filePath(game.files['src/part-9.js'].hash), 'utf8'), 'part 9')
+  assert.deepEqual(requests.filter((url) => url.startsWith('/me/lib/tip/')), ['/me/lib/tip/src/part-3.js']) // It didn't match in the archive.
+  assert.equal(progress.at(-1), 1)
+  offline = true
+  assert.equal((await library.prepareCode('duel', null)).commit, 'tip')
 })
 
 test('refuses damaged downloads', async () => {

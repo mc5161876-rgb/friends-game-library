@@ -36,6 +36,7 @@ button { font: inherit; color: inherit; cursor: pointer }
 .game .wrong { color: #ffd2ca }
 .game-buttons { display: grid; grid-column: 2; grid-row: 1 / span 3; align-self: start; gap: 10px }
 .change { padding: 8px 12px; border: 2px solid #b9cfdf; border-radius: 10px; background: none; font-size: 15px; font-weight: 700 }
+.here { justify-self: start; margin-top: 10px }
 .change:hover { background: #ffffff1f }
 .play { min-width: 118px; padding: 15px 22px 11px; border: 0; border-radius: 10px; background: var(--yolk); color: var(--ink); font-size: 22px; font-weight: 800 }
 .play:hover { background: #ffd55f }

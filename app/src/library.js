@@ -4,12 +4,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { entries } from 'tar'
 import { GitHub } from './github.js'
 
 export const REPO = 'mc5161876-rgb/friends-game-library'
+const CARDS = 2 // Goes up when readCard learns something new, so saved games are read again.
 const DOWNLOADS_AT_ONCE = 6
 const PROFILE_TITLE = 'My profile'
 const MOST_PAGES = 10
+const MOST_NEWS = 60
+const MANY_FILES = 60 // From here on, one big download is quicker than lots of small ones.
 // How GitHub describes people who can add to this repo.
 export const INVITED = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']
 const COLORS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
@@ -35,7 +39,10 @@ export function readCard(text, files) {
   const local = typeof card.start === 'string' && Boolean(files[card.start])
   if (!local && !isHttps(card.url)) return null
   const { title, owner, description, cover } = card
-  return { title, owner, description, cover, ...(local ? { start: card.start } : { url: card.url }) }
+  const [, repo] = isHttps(card.source) ? (card.source.match(/^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/) ?? []) : []
+  // An online game whose code the app knows how to run on this computer.
+  const code = !local && repo && typeof card.run === 'string' && /^[\w-]+(\/[\w-]+)*\.m?js$/.test(card.run) ? { repo, run: card.run } : null
+  return { title, owner, description, cover, ...(local ? { start: card.start } : { url: card.url }), ...(code && { code }) }
 }
 
 // A profile is an issue called "My profile" on the library. GitHub shows who opened it, so a stranger can't name someone else.
@@ -69,11 +76,12 @@ export function readSections(text) {
 }
 
 // Turns a pull request into a news post, using the headings from the PR template.
-export function readPost(pull) {
+export function readPost(pull, repo = REPO) {
   const sections = readSections(pull.body)
   const section = (name) => plain(sections[name] ?? '')
   const pictures = [...(sections.pictures ?? '').matchAll(/!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)|<img\b[^>]*\bsrc="(https:\/\/[^"]+)"/g)]
   return {
+    repo,
     number: pull.number,
     author: pull.user?.login ?? 'someone',
     merged: Boolean(pull.pull_request?.merged_at),
@@ -97,10 +105,10 @@ export function plain(markdown) {
 }
 
 export class Library {
-  constructor({ folder, raw = 'https://raw.githubusercontent.com', repo = REPO, github = new GitHub({ repo }) }) {
-    Object.assign(this, { folder, raw, repo, github })
+  constructor({ folder, raw = 'https://raw.githubusercontent.com', archives = 'https://codeload.github.com', repo = REPO, github = new GitHub({ repo }) }) {
+    Object.assign(this, { folder, raw, archives, repo, github })
     this.stateFile = join(folder, 'library.json')
-    this.state = { commit: null, games: {}, profiles: {}, me: null, ready: {}, news: [] }
+    this.state = { commit: null, games: {}, profiles: {}, me: null, ready: {}, readyCode: {}, news: [] }
     this.downloads = new Map()
     this.readEverything = true
   }
@@ -124,31 +132,59 @@ export class Library {
     return join(this.folder, 'files', hash)
   }
 
-  ask(path) {
-    return this.github.read(path)
+  ask(path, repo = this.repo) {
+    return this.github.read(path, repo)
+  }
+
+  // The library, and every game that keeps its code somewhere else.
+  repos() {
+    return [...new Set([this.repo, ...Object.values(this.state.games).flatMap((game) => game.code?.repo ?? [])])]
   }
 
   // The same file can be wanted twice at once, so share the download.
-  download(commit, path, hash) {
+  download(commit, path, hash, repo = this.repo) {
     if (existsSync(this.filePath(hash))) return Promise.resolve()
     if (!this.downloads.has(hash))
-      this.downloads.set(hash, this.fetchFile(commit, path, hash).finally(() => this.downloads.delete(hash)))
+      this.downloads.set(hash, this.fetchFile(commit, path, hash, repo).finally(() => this.downloads.delete(hash)))
     return this.downloads.get(hash)
   }
 
-  async fetchFile(commit, path, hash) {
-    const response = await fetch(`${this.raw}/${this.repo}/${commit}/${encodePath(path)}`, { signal: AbortSignal.timeout(300_000) })
+  async fetchFile(commit, path, hash, repo) {
+    const response = await fetch(`${this.raw}/${repo}/${commit}/${encodePath(path)}`, { signal: AbortSignal.timeout(300_000) })
     if (!response.ok) throw new Error(`Couldn't download ${path} (${response.status}).`)
     const data = Buffer.from(await response.arrayBuffer())
     if (gitHash(data) !== hash) throw new Error(`${path} was damaged on the way. Try again.`)
+    await this.keepFile(hash, data)
+  }
+
+  async keepFile(hash, data) {
     const target = this.filePath(hash)
     await writeFile(`${target}.new`, data)
     await rename(`${target}.new`, target)
   }
 
+  // Gets a whole repo in one go. Anything that doesn't match its hash is left out, and comes one by one afterwards.
+  async fetchArchive({ repo, commit, files }, onProgress) {
+    const wanted = new Map(Object.values(files).map(({ hash, size }) => [hash, size]))
+    const total = [...wanted.values()].reduce((sum, size) => sum + size, 0)
+    const response = await fetch(`${this.archives}/${repo}/tar.gz/${commit}`, { signal: AbortSignal.timeout(900_000) })
+    if (!response.ok) return
+    let done = 0
+    for await (const entry of entries(response.body)) {
+      if (entry.type !== 'File') continue
+      const data = Buffer.from(await entry.bytes())
+      const hash = gitHash(data)
+      if (!wanted.has(hash)) continue
+      if (!existsSync(this.filePath(hash))) await this.keepFile(hash, data)
+      done += data.length
+      onProgress(Math.min(0.99, done / total))
+    }
+  }
+
   async refresh() {
-    const [commit] = await Promise.all([this.ask('commits/main'), this.readActivity()])
-    if (commit.sha !== this.state.commit) Object.assign(this.state, { games: await this.readGames(commit.sha), commit: commit.sha })
+    const commit = await this.ask('commits/main')
+    if (commit.sha !== this.state.commit || this.state.cards !== CARDS) Object.assign(this.state, { games: await this.readGames(commit.sha), commit: commit.sha, cards: CARDS })
+    await this.readActivity() // After the games, because they say which other repos to look at.
     await this.save()
   }
 
@@ -156,13 +192,12 @@ export class Library {
   // The first look goes through all of them, and later ones only need the newest page.
   async readActivity() {
     const profiles = this.readEverything ? {} : { ...this.state.profiles }
+    // One repo having trouble shouldn't hide the rest of the news.
+    const others = Promise.all(this.repos().filter((repo) => repo !== this.repo).map((repo) => this.ask('issues?state=all&sort=updated&direction=desc&per_page=50', repo).then((items) => this.readNews(items, repo), () => this.state.news.filter((post) => post.repo === repo))))
     let news = null
     for (let page = 1; page <= (this.readEverything ? MOST_PAGES : 1); page++) {
       const items = await this.ask(`issues?state=all&sort=updated&direction=desc&per_page=100&page=${page}`)
-      news ??= items
-        .filter((item) => item.pull_request?.merged_at || (item.pull_request && item.state === 'open' && !item.draft && INVITED.includes(item.author_association)))
-        .map(readPost)
-        .sort((a, b) => b.when.localeCompare(a.when))
+      news ??= this.readNews(items, this.repo)
       for (const profile of items.map(readProfile)) {
         const key = profile?.login.toLowerCase()
         if (key && profile.number >= (profiles[key]?.number ?? 0)) profiles[key] = profile
@@ -170,8 +205,14 @@ export class Library {
       if (items.length < 100) break
     }
     this.readEverything = false
-    this.state.news = news
+    this.state.news = [...news, ...(await others).flat()].sort((a, b) => b.when.localeCompare(a.when)).slice(0, MOST_NEWS)
     this.state.profiles = profiles
+  }
+
+  readNews(items, repo) {
+    return items
+      .filter((item) => item.pull_request?.merged_at || (item.pull_request && item.state === 'open' && !item.draft && INVITED.includes(item.author_association)))
+      .map((item) => readPost(item, repo))
   }
 
   people() {
@@ -262,8 +303,40 @@ export class Library {
     return game
   }
 
+  // The code of a game that lives in its own repo: the newest, or one commit.
+  async readCode(slug, commit) {
+    const game = this.state.games[slug]
+    if (!game?.code) throw new Error("The app doesn't know how to run this game.")
+    const { repo, run } = game.code
+    commit ??= (await this.ask('commits/HEAD', repo)).sha
+    const { tree, truncated } = await this.ask(`git/trees/${commit}?recursive=1`, repo)
+    if (truncated) throw new Error('This game is too big to read in one go.')
+    const files = Object.fromEntries(tree.filter(({ type, mode }) => type === 'blob' && mode !== '120000').map(({ path, sha, size }) => [path, { hash: sha, size }]))
+    const { title, owner, description, cover } = game
+    return { title, owner, description, cover, repo, run, commit, files }
+  }
+
+  // Gets that code ready to run. Offline, the last one that finished downloading still works.
+  async prepareCode(slug, commit, onProgress) {
+    try {
+      const game = await this.readCode(slug, commit)
+      await this.fetchGame(slug, game, onProgress)
+      if (!commit) {
+        this.state.readyCode[slug] = game
+        await this.save()
+      }
+      return game
+    } catch (error) {
+      if (!commit && this.state.readyCode[slug]) return this.state.readyCode[slug]
+      throw error
+    }
+  }
+
   async fetchGame(slug, game, onProgress = () => {}) {
     if (game.url) return
+    const root = game.repo ? '' : `games/${slug}/`
+    const missing = Object.values(game.files).filter(({ hash }) => !existsSync(this.filePath(hash)))
+    if (game.repo && missing.length > MANY_FILES) await this.fetchArchive(game, onProgress).catch(() => {})
     const files = Object.entries(game.files)
     const total = files.reduce((sum, [, file]) => sum + file.size, 0)
     let done = 0
@@ -271,7 +344,7 @@ export class Library {
     const worker = async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
         const [path, { hash, size }] = next
-        await this.download(game.commit, `games/${slug}/${path}`, hash)
+        await this.download(game.commit, root + path, hash, game.repo)
         done += size
         onProgress(total ? done / total : 1)
       }

@@ -1,12 +1,13 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron'
 import updater from 'electron-updater'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { Changes } from './changes.js'
+import { dirname, join } from 'node:path'
+import { copyFile, link, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { Changes, inside } from './changes.js'
 import { GitHub } from './github.js'
 import { isHttps, Library, REPO } from './library.js'
 import { readPull, whatICanDo } from './pull.js'
+import { getPackages, runGame } from './run.js'
 import { sendFile, sendGameFile, typeOf } from './serve.js'
 
 const { autoUpdater } = updater
@@ -16,7 +17,7 @@ const UPDATE_EVERY = 6 * 60 * 60_000
 const RELEASES = `https://github.com/${REPO}/releases/latest`
 
 // Tests point these at a pretend GitHub. An installed app ignores them.
-const testing = app.isPackaged ? {} : { folder: process.env.LIBRARY_FOLDER, api: process.env.LIBRARY_API, raw: process.env.LIBRARY_RAW, web: process.env.LIBRARY_WEB, clientId: process.env.LIBRARY_CLIENT_ID, changes: process.env.LIBRARY_CHANGES }
+const testing = app.isPackaged ? {} : { folder: process.env.LIBRARY_FOLDER, api: process.env.LIBRARY_API, raw: process.env.LIBRARY_RAW, archives: process.env.LIBRARY_ARCHIVES, web: process.env.LIBRARY_WEB, clientId: process.env.LIBRARY_CLIENT_ID, changes: process.env.LIBRARY_CHANGES }
 if (testing.folder) app.setPath('userData', testing.folder)
 
 protocol.registerSchemesAsPrivileged([
@@ -37,7 +38,7 @@ const github = new GitHub({
 const library = new Library({
   folder: join(app.getPath('userData'), 'library'),
   github,
-  ...(testing.raw && { raw: testing.raw }),
+  ...(testing.raw && { raw: testing.raw, archives: testing.archives }),
 })
 // In the home folder, because Macs ask for permission before an app can use Documents.
 const changes = new Changes({
@@ -64,6 +65,7 @@ function view() {
       description: game.description,
       cover: `cover://${slug}/${game.files[game.cover].hash}`,
       online: Boolean(game.url),
+      runs: Boolean(game.code),
       changing: Object.hasOwn(changes.all, slug),
       downloaded: Boolean(ready[slug]),
       size: Object.values(game.files).reduce((sum, file) => sum + file.size, 0),
@@ -115,11 +117,47 @@ async function play(slug) {
 }
 
 // A pull request's version gets storage that disappears afterwards, so trying it can't touch your saved progress.
-async function playPull(number, sha, slug) {
+async function playPull(number, sha, slug, repo) {
   const key = `pull-${number}-${slug}`
   if (gameWindows.has(key)) return gameWindows.get(key).focus()
-  const game = await library.prepareFrom(sha, slug, (progress) => home?.webContents.send('progress', key, progress))
+  const onProgress = (progress) => home?.webContents.send('progress', key, progress)
+  const game = repo === library.repo ? await library.prepareFrom(sha, slug, onProgress) : await library.prepareCode(slug, sha, onProgress)
   await openGame({ key, slug, game, title: `${game.title}, pull request ${number}`, storage: `${key}-${sha}` })
+}
+
+// Plays an online game from this computer, for when its server is off. Friends can't join this one.
+async function playHere(slug) {
+  const key = `here-${slug}`
+  if (gameWindows.has(key)) return gameWindows.get(key).focus()
+  const game = await library.prepareCode(slug, null, (progress) => home?.webContents.send('progress', slug, progress))
+  await openGame({ key, slug, game, title: `${game.title}, on this computer`, storage: `persist:${key}` })
+}
+
+// Starts a game's own server. Its files are laid out in a folder first, unless they already are.
+const packages = join(app.getPath('userData'), 'library', 'packages')
+const running = join(app.getPath('userData'), 'library', 'running')
+const servers = new Set()
+async function startServer(key, game) {
+  const folder = game.folder ?? join(running, key)
+  if (!game.folder) {
+    await rm(folder, { recursive: true, force: true })
+    for (const [path, { hash }] of Object.entries(game.files)) {
+      const target = inside(folder, path)
+      await mkdir(dirname(target), { recursive: true })
+      // The server can't write, so it can share the library's copy instead of filling the disk.
+      await link(library.filePath(hash), target).catch(() => copyFile(library.filePath(hash), target))
+    }
+  }
+  const server = await runGame({ name: key, game: folder, run: game.run, packages: await getPackages(folder, packages) })
+  servers.add(server)
+  return {
+    url: server.url,
+    stop() {
+      if (!servers.delete(server)) return
+      server.stop()
+      if (!game.folder) rm(folder, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}) // Cleared at the next start too.
+    },
+  }
 }
 
 // While someone changes a game, they can play the old version and theirs, and take a picture of each.
@@ -161,7 +199,8 @@ async function openGame({ key, slug, game, title, storage, takePicture }) {
   own.setPermissionRequestHandler((_contents, permission, answer) => answer(allowed.has(permission)))
   own.setPermissionCheckHandler((_contents, permission) => allowed.has(permission))
 
-  const start = game.url ?? `game://${slug}/${game.start.split('/').map(encodeURIComponent).join('/')}`
+  const server = game.run ? await startServer(key, game) : null
+  const start = server?.url ?? game.url ?? `game://${slug}/${game.start.split('/').map(encodeURIComponent).join('/')}`
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -171,7 +210,10 @@ async function openGame({ key, slug, game, title, storage, takePicture }) {
     webPreferences: { session: own, sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   gameWindows.set(key, window)
-  window.on('closed', () => gameWindows.delete(key))
+  window.on('closed', () => {
+    gameWindows.delete(key)
+    server?.stop()
+  })
   window.on('page-title-updated', (event) => event.preventDefault())
 
   const { host, protocol: scheme } = new URL(start)
@@ -215,7 +257,7 @@ async function openGame({ key, slug, game, title, storage, takePicture }) {
   if (status >= 400) {
     if (!window.isDestroyed()) window.destroy()
     const owner = library.people()[game.owner.toLowerCase()]?.name ?? game.owner
-    throw new Error(`${game.title}'s server is offline. It may be waking up, so try again in a minute. If it stays offline, ${owner} needs to turn it back on.`)
+    throw new Error(`${game.title}'s server is offline. It may be waking up, so try again in a minute. If it stays offline, ${owner} needs to turn it back on.${game.code ? ' You can still play by yourself.' : ''}`)
   }
   if (window.isDestroyed()) return null
   window.show()
@@ -262,6 +304,7 @@ answer('play', async (slug) => {
     show()
   }
 })
+answer('play-here', (slug) => attempt(playHere)(slug))
 answer('open-link', (url) => void openLink(url))
 // Runs something for the home screen, and returns what went wrong, or null.
 const attempt = (work) => async (...values) => {
@@ -275,6 +318,7 @@ const attempt = (work) => async (...values) => {
   }
 }
 
+const isRepo = (value) => library.repos().includes(value)
 async function sendName() {
   await library.sendName()
   lookForName()
@@ -311,30 +355,30 @@ answer('sign-out', attempt(() => github.signOut()))
 const isNumber = (value) => Number.isSafeInteger(value) && value > 0
 const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
 const words = (value) => (typeof value === 'string' ? value.trim().slice(0, 60_000) : '')
-answer('pull', async (number) => {
-  if (!isNumber(number)) return null
+answer('pull', async (number, repo) => {
+  if (!isNumber(number) || !isRepo(repo)) return null
   try {
-    const pull = await readPull(library, number)
+    const pull = await readPull(library, number, repo)
     return { ...pull, can: whatICanDo(pull, github.login) }
   } catch (error) {
     return { problem: error instanceof TypeError || error.name === 'TimeoutError' ? "You're offline, so the chat can't load." : error.message }
   }
 })
-answer('play-pull', attempt(async (number, sha, slug) => {
-  if (isNumber(number) && isCommit(sha) && typeof slug === 'string') await playPull(number, sha, slug)
+answer('play-pull', attempt(async (number, sha, slug, repo) => {
+  if (isNumber(number) && isCommit(sha) && isRepo(repo) && typeof slug === 'string') await playPull(number, sha, slug, repo)
 }))
-answer('comment', attempt(async (number, text) => {
-  if (isNumber(number) && words(text)) await github.write('POST', `issues/${number}/comments`, { body: words(text) })
+answer('comment', attempt(async (number, text, repo) => {
+  if (isNumber(number) && isRepo(repo) && words(text)) await github.write('POST', `issues/${number}/comments`, { body: words(text) }, repo)
 }))
 // The commit goes along, so an approval can't land on changes that arrived after the person looked.
-answer('review', attempt(async (number, sha, approve, text) => {
-  if (!isNumber(number) || !isCommit(sha)) return
+answer('review', attempt(async (number, sha, approve, text, repo) => {
+  if (!isNumber(number) || !isCommit(sha) || !isRepo(repo)) return
   if (!approve && !words(text)) throw new Error('Say what you want changed first.')
-  await github.write('POST', `pulls/${number}/reviews`, { commit_id: sha, event: approve ? 'APPROVE' : 'REQUEST_CHANGES', body: words(text) })
+  await github.write('POST', `pulls/${number}/reviews`, { commit_id: sha, event: approve ? 'APPROVE' : 'REQUEST_CHANGES', body: words(text) }, repo)
 }))
-answer('merge', attempt(async (number, sha) => {
-  if (!isNumber(number) || !isCommit(sha)) return
-  await github.write('PUT', `pulls/${number}/merge`, { sha, merge_method: 'squash' })
+answer('merge', attempt(async (number, sha, repo) => {
+  if (!isNumber(number) || !isCommit(sha) || !isRepo(repo)) return
+  await github.write('PUT', `pulls/${number}/merge`, { sha, merge_method: 'squash' }, repo)
   refresh()
 }))
 answer('skip-name', async () => {
@@ -412,6 +456,7 @@ else {
     try {
       await github.open()
       await library.open()
+      await rm(running, { recursive: true, force: true }).catch(() => {}) // Left over if the app was closed suddenly.
     } catch (error) {
       dialog.showErrorBox("The library couldn't open", error.message)
       return app.quit()
@@ -430,6 +475,7 @@ else {
       setInterval(check, UPDATE_EVERY)
     }
   })
+  app.on('will-quit', () => servers.forEach((server) => server.stop()))
   app.on('activate', () => app.isReady() && !home && openHome())
   app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())
 }

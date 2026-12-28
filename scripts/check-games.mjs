@@ -61,6 +61,8 @@ for (const entry of entries) {
     if (typeof card.start !== 'string' || !card.start.endsWith('.html')) say('"start" should be the .html file that opens the game')
     else needsFile('start')
   } else if (!isHttps(card.url)) say('"url" should be a link that starts with https://')
+  if ('run' in card && !('url' in card && /^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(card.source ?? '') && /^[\w-]+(\/[\w-]+)*\.m?js$/.test(card.run)))
+    say('"run" is the .js file that starts an online game\'s server. It needs "url", and a "source" like https://github.com/someone/their-game')
   if ('source' in card && !isHttps(card.source)) say('"source" should be a link that starts with https://')
 }
 

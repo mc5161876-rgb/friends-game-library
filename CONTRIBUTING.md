@@ -43,7 +43,7 @@ To do it without the app:
 
 5. Open a pull request.
 
-If your game is already online, use `"url": "https://..."` in place of `"start"`. You can also add `"source"` with a link to its code.
+If your game is already online, use `"url": "https://..."` in place of `"start"`. You can also add `"source"` with a link to its code on GitHub. If the code has its own server, add `"run": "server.js"` with the file that starts it. Then friends can change it from the app and play it on their own computer. The server has to use the port in the `PORT` setting and open nothing by itself.
 
 ## Change someone's game
 
@@ -57,7 +57,7 @@ In the app:
 
 Without the app, make a branch, change the files in that game's folder, play it to make sure it works, and open a pull request.
 
-Breakline's code is in [its own repo](https://github.com/mc5161876-rgb/breakline), so open pull requests for it there.
+Breakline's code is in [its own repo](https://github.com/mc5161876-rgb/breakline). The app sends your pull request there for you.
 
 ## Show what you did
 

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
+import ignore from 'ignore'
 import { gitHash, plain, readCard, readSections } from './library.js'
 
 const MAX_MB = 50 // The same limit scripts/check-games.mjs has.
@@ -40,7 +41,7 @@ The game is in the \`game\` folder. It belongs to someone else, so keep the chan
 
 - Do the one thing you were asked to do. Leave everything else as it was, even if you see something to improve. Mention that instead.
 - Change as few files and lines as you can. Don't reformat, rename, reorganize or upgrade anything.
-- Only touch files inside \`game\`. It has to keep running in a browser without a build step, unless it already has one.
+- Only touch files inside \`game\`. It has to keep starting the same way it does now, without new steps.
 - Never put passwords, keys or private information in it. The change will be public.
 - The person asking may have never coded. Explain what you did in plain words, and tell them to press "Play your version" in the Friends Game Library app.
 
@@ -74,7 +75,7 @@ export class Changes {
   async start(slug, onProgress) {
     if (Object.hasOwn(this.all, slug)) return
     await this.library.refresh().catch(() => {})
-    const game = await this.library.prepare(slug, onProgress)
+    const game = this.library.state.games[slug]?.code ? await this.library.prepareCode(slug, null, onProgress) : await this.library.prepare(slug, onProgress)
     if (game.url) throw new Error("This game's files aren't in the library.")
     let dir = join(this.folder, slug)
     for (let next = 2; existsSync(dir); next++) dir = join(this.folder, `${slug}-${next}`)
@@ -139,6 +140,11 @@ export class Changes {
       if (error.code === 'ENOENT') throw new Error(`The folder for this change is gone. It was at ${dir}.`)
       throw error
     })
+    // Leave out what the game itself says to leave out, such as test results.
+    if (now.has('.gitignore')) {
+      const rules = ignore().add(await readFile(now.get('.gitignore'), 'utf8'))
+      for (const path of now.keys()) if (!Object.hasOwn(game.files, path) && rules.ignores(path)) now.delete(path)
+    }
     return now
   }
 
@@ -190,7 +196,8 @@ export class Changes {
   // The changed game, read straight from the folder.
   async playable(slug) {
     const files = Object.fromEntries([...(await this.files(slug))].map(([path, local]) => [path, { local }]))
-    const { adding } = this.get(slug)
+    const { adding, dir, game } = this.get(slug)
+    if (game.run) return { title: game.title, run: game.run, folder: join(dir, 'game') }
     const text = files['game.json'] ? await readFile(files['game.json'].local, 'utf8') : ''
     // A new game gets its cover from the first picture, so it can be missing until then.
     const card = readCard(text, adding ? { ...files, [coverOf(text)]: {} } : files)
@@ -221,7 +228,7 @@ export class Changes {
     }
     const { number } = change
     // Offline, it still says which pull request this was.
-    const pull = number ? await this.library.ask(`pulls/${number}`).catch(() => null) : null
+    const pull = number ? await this.library.ask(`pulls/${number}`, change.game.repo).catch(() => null) : null
     return {
       files, pictures, number,
       adding: Boolean(change.adding),
@@ -259,10 +266,13 @@ export class Changes {
     await this.playable(slug)
 
     const headline = sentence.replace(/\s+/g, ' ').replace(/\.$/, '')
+    // Most games are a folder in the library. Some, like Breakline, have a whole repo.
+    const repo = change.game.repo ?? this.library.repo
+    const root = change.game.repo ? '' : `games/${slug}/`
     const items = []
     for (const { path } of files) {
-      const sha = now.has(path) ? await this.upload(await readFile(now.get(path))) : null
-      items.push({ path: `games/${slug}/${path}`, mode: '100644', type: 'blob', sha })
+      const sha = now.has(path) ? await this.upload(await readFile(now.get(path)), repo) : null
+      items.push({ path: root + path, mode: '100644', type: 'blob', sha })
     }
     // A new game is all theirs, so it always goes on top of the newest version. That way two new games never get in each other's way.
     let from = change.game.commit
@@ -272,11 +282,11 @@ export class Changes {
       parents = change.head ? [change.head, from] : [from]
       items.push(await this.ownerLine(slug, from))
     }
-    const head = await this.commit(from, parents, items, headline)
-    if (change.head) await github.write('PATCH', `git/refs/heads/${change.branch}`, { sha: head })
+    const head = await this.commit(from, parents, items, headline, repo)
+    if (change.head) await github.write('PATCH', `git/refs/heads/${change.branch}`, { sha: head }, repo)
     else {
       const branch = `${github.login}/${slug}-${randomUUID().slice(0, 6)}`
-      await github.write('POST', 'git/refs', { ref: `refs/heads/${branch}`, sha: head })
+      await github.write('POST', 'git/refs', { ref: `refs/heads/${branch}`, sha: head }, repo)
       change.branch = branch
     }
     change.head = head
@@ -284,8 +294,11 @@ export class Changes {
 
     const shown = await this.sendPictures(slug, pictures)
     const body = `## In one sentence\n\n${sentence}\n\n## What changed\n\n${changed}\n\n## Pictures\n\n${shown.join('\n\n')}\n\n## Proof it works\n\n${proof}\n`
-    if (change.number) await github.write('PATCH', `pulls/${change.number}`, { title: headline, body })
-    else change.number = (await github.write('POST', 'pulls', { title: headline, body, head: change.branch, base: 'main' })).number
+    if (change.number) await github.write('PATCH', `pulls/${change.number}`, { title: headline, body }, repo)
+    else {
+      const base = change.game.repo ? (await this.library.ask('', repo)).default_branch : 'main'
+      change.number = (await github.write('POST', 'pulls', { title: headline, body, head: change.branch, base }, repo)).number
+    }
     await this.library.save()
     return change.number
   }
@@ -318,20 +331,20 @@ export class Changes {
     return { path: OWNERS, mode: '100644', type: 'blob', sha: await this.upload(Buffer.from(next)) }
   }
 
-  async upload(data) {
-    return (await this.library.github.write('POST', 'git/blobs', { content: data.toString('base64'), encoding: 'base64' })).sha
+  async upload(data, repo) {
+    return (await this.library.github.write('POST', 'git/blobs', { content: data.toString('base64'), encoding: 'base64' }, repo)).sha
   }
 
-  async commit(from, parents, items, message) {
+  async commit(from, parents, items, message, repo) {
     const { github } = this.library
-    const { tree: base } = await this.library.ask(`git/commits/${from}`)
-    const tree = await github.write('POST', 'git/trees', { base_tree: base.sha, tree: items })
+    const { tree: base } = await this.library.ask(`git/commits/${from}`, repo)
+    const tree = await github.write('POST', 'git/trees', { base_tree: base.sha, tree: items }, repo)
     // GitHub's own address for the person, so their real email doesn't end up in public.
     const author = { name: github.login, email: `${github.saved.id}+${github.login}@users.noreply.github.com` }
-    return (await github.write('POST', 'git/commits', { message, tree: tree.sha, parents, author })).sha
+    return (await github.write('POST', 'git/commits', { message, tree: tree.sha, parents, author }, repo)).sha
   }
 
-  // Pictures go on the proof branch, so they don't make the games bigger.
+  // Pictures go on the library's proof branch, so they don't make the games bigger.
   async sendPictures(slug, pictures) {
     const { branch } = this.get(slug)
     const items = []
