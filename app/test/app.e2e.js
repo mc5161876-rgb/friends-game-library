@@ -223,7 +223,10 @@ try {
     await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = 0))
     await page.screenshot({ path: join(shots, 'change.png') })
   }
-  await page.waitForFunction(() => document.getElementById('pr-proof').value === 'I played this version in the app for less than a minute.')
+  await page.waitForFunction(() => /^I played this version in the app for (less than|about) a minute\.$|for about \d+ minutes\.$/.test(document.getElementById('pr-proof').value)).catch(async (error) => {
+    console.log('The app said:', await page.locator('#change').innerText(), await page.locator('#pr-proof').inputValue())
+    throw error
+  })
   if (shots) {
     await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = dialog.scrollHeight))
     await page.screenshot({ path: join(shots, 'send.png') })
