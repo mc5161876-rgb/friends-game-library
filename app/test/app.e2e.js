@@ -2,16 +2,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
-const { _electron } = require('playwright')
+const { _electron } = require('playwright-core')
 const app = fileURLToPath(new URL('..', import.meta.url))
 const shots = process.argv[2]
+if (shots) mkdirSync(shots, { recursive: true })
 const git = (...args) => execFileSync('git', args, { cwd: join(app, '..'), maxBuffer: 1e9 })
 const commit = git('rev-parse', 'HEAD').toString().trim()
 const tree = git('ls-tree', '-r', '-l', commit).toString().trim().split('\n').map((line) => {

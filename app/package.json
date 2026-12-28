@@ -9,7 +9,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/library.test.js test/time.test.js",
     "dist": "electron-builder"
   },
   "build": {
@@ -42,7 +42,8 @@
   },
   "devDependencies": {
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
   },
   "dependencies": {
     "@fontsource-variable/grandstander": "^6.0.1",

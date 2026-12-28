@@ -18,5 +18,5 @@ New games and game updates show up without reinstalling. On Windows the app also
 You need [Node.js](https://nodejs.org) 22 or newer. In this folder, run `npm install` once, then `npm start`.
 
 - `npm test` runs the quick checks.
-- `node test/app.e2e.js` opens the real app against a pretend GitHub. It needs Playwright.
+- `node test/app.e2e.js` opens the real app against a pretend GitHub. GitHub also runs it on Windows and Mac for every pull request.
 - To release, change `version` in `package.json`, merge it, then push a tag such as `v0.1.0`. GitHub builds both installers into a draft release for you to publish.

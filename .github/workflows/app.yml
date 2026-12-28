@@ -29,12 +29,22 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: node test/app.e2e.js screenshots
       - if: github.event_name == 'pull_request'
         run: npm run dist -- --publish never
+        env:
+          CSC_FOR_PULL_REQUEST: true # The Mac app needs its free local signature, or newer Macs call it damaged.
       - if: github.event_name == 'push'
         run: npm run dist -- --publish always
         env:
           GH_TOKEN: ${{ github.token }}
+      - if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 "dist/mac-universal/Friends Game Library.app"
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.os == 'windows-latest' && 'windows' || 'mac' }}
+          path: app/screenshots
       - if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
