@@ -17,6 +17,8 @@ async function setUp() {
     login: 'ana', saved: { id: 7 }, failures: {},
     async read(path) {
       if (path === 'git/ref/heads/proof') return { object: { sha: 'proof-tip' } }
+      if (path === 'commits/main') return { sha: 'newest' }
+      if (path.startsWith('contents/.github/CODEOWNERS')) return { content: Buffer.from('* @me\n').toString('base64') }
       if (path.startsWith('git/commits/')) return { tree: { sha: `tree-of-${path.split('/')[2]}` } }
       if (path.startsWith('pulls/')) return { state: 'open' }
       throw new Error('offline')
@@ -135,6 +137,40 @@ test('keeps the picture someone chose, and says how long they really played', as
   await writeFile(at('game/js/hop.js'), 'hop(3)')
   const now = await changes.look('frogs')
   assert.deepEqual([now.draft.proof, now.pictures], ['', {}])
+})
+
+test('adds a new game: fills in the owner and cover, and puts it on the newest version', async () => {
+  const { changes, calls } = await setUp()
+  assert.equal(await changes.add('Frögs!'), 'frogs-2') // "frogs" is taken.
+  const slug = await changes.add('  Space  Frogs ')
+  assert.equal(slug, 'space-frogs')
+  assert.deepEqual(changes.adding().map(({ title }) => title), ['Frögs!', 'Space Frogs'])
+  const at = (path) => join(changes.get(slug).dir, path)
+  assert.equal((await changes.look(slug)).ready, false)
+  await writeFile(at('game/index.html'), '<h1>Frogs</h1>')
+  const look = await changes.look(slug)
+  assert.deepEqual([look.ready, look.many, look.adding], [true, false, true])
+  await assert.rejects(changes.send(slug, form), /Play your game first/)
+  const play = async () => {
+    const version = await changes.version(slug)
+    await changes.keepPicture(slug, 'after', 'picture', { version, chosen: false })
+    await changes.countPlay(slug, version, 100)
+  }
+  await play()
+  await assert.rejects(changes.send(slug, form), /short description/)
+  await writeFile(at('game/game.json'), JSON.stringify({ title: 'Space Frogs', owner: 'someone-else', description: 'Race.', cover: 'cover.jpg', start: 'index.html' }))
+  await play()
+  assert.equal(await changes.send(slug, form), 12)
+  const card = JSON.parse(await readFile(at('game/game.json'), 'utf8'))
+  assert.deepEqual([card.owner, card.cover], ['ana', 'cover.jpg'])
+  assert.equal(await readFile(at('game/cover.jpg'), 'utf8'), 'picture')
+  const [tree] = calls.filter(([call]) => call === 'POST git/trees').map(([, body]) => body)
+  assert.deepEqual(tree.tree.map(({ path }) => path), ['games/space-frogs/cover.jpg', 'games/space-frogs/game.json', 'games/space-frogs/index.html', '.github/CODEOWNERS'])
+  assert.equal(tree.tree.at(-1).sha, gitHash(Buffer.from('* @me\n/games/space-frogs/ @ana\n')))
+  const commits = () => calls.filter(([call, body]) => call === 'POST git/commits' && !body.message.startsWith('Pictures')).map(([, body]) => body.parents)
+  const { head } = changes.get(slug)
+  await changes.send(slug, form) // The finished card doesn't ask for another round of playing.
+  assert.deepEqual(commits(), [['newest'], [head, 'newest']])
 })
 
 test('never writes outside the folder', () => {

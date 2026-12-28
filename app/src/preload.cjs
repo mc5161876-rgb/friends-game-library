@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('library', {
   change: {
     look: (slug) => ipcRenderer.invoke('change-look', slug),
     start: (slug) => ipcRenderer.invoke('change-start', slug),
+    add: (title, wish) => ipcRenderer.invoke('change-add', title, wish),
     claude: (slug, wish) => ipcRenderer.invoke('change-claude', slug, wish),
     folder: (slug) => ipcRenderer.invoke('change-folder', slug),
     play: (slug, which) => ipcRenderer.invoke('change-play', slug, which),

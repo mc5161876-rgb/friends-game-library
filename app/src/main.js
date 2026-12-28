@@ -68,6 +68,7 @@ function view() {
       downloaded: Boolean(ready[slug]),
       size: Object.values(game.files).reduce((sum, file) => sum + file.size, 0),
     })),
+    adding: changes.adding(),
     people: library.people(),
     me: library.me(),
     account: { ready: github.ready, login: github.login, code: github.signingIn?.code ?? null, problem: signInProblem },
@@ -353,14 +354,26 @@ answer('change-look', async (slug) => {
   }
 })
 answer('change-start', forGame((slug) => changes.start(slug, (progress) => home?.webContents.send('progress', `change-${slug}`, progress))))
-answer('change-claude', forGame(async (slug, wish) => {
+answer('change-add', async (title, wish) => {
+  if (!words(title) || !words(wish)) return { problem: 'Fill in both boxes first.' }
+  try {
+    const slug = await changes.add(words(title).slice(0, 60))
+    return { slug, problem: await openClaude(slug, wish).then(() => null, (error) => error.message) }
+  } catch (error) {
+    return { problem: error.message }
+  } finally {
+    show()
+  }
+})
+async function openClaude(slug, wish) {
   if (!words(wish)) throw new Error('Say what you want to change first.')
   try {
     await shell.openExternal(changes.claudeLink(slug, words(wish).slice(0, 4_000)))
   } catch {
     throw new Error("The Claude app didn't open. Get it from claude.com/download, or open the folder and use another AI app.")
   }
-}))
+}
+answer('change-claude', forGame(openClaude))
 answer('change-folder', forGame(async (slug) => {
   const problem = await shell.openPath(changes.get(slug).dir)
   if (problem) throw new Error(problem)

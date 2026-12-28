@@ -10,6 +10,30 @@ const MANY_FILES = 10
 const PICTURES = ['before', 'after']
 const NOT_PART = new Set(['node_modules', 'Thumbs.db', 'desktop.ini'])
 
+const OWNERS = '.github/CODEOWNERS'
+
+const NEW_RULES = `# Adding a game to the Friends Game Library
+
+The person tells you where their game is, or what it should be. Put it in the \`game\` folder next to this file. They may have never coded, so do the file work yourself and explain things in plain words.
+
+- If the game is already on this computer, copy it. Never move or change the original.
+- It has to run in a web browser by opening the page named in \`game.json\`, without a build step or a server. If the game needs building, put the finished files in \`game\`. If it needs a server and is already online, replace \`"start"\` in \`game.json\` with \`"url": "https://..."\`.
+- Use relative links between files. Put libraries and fonts in the folder instead of loading them from other websites.
+- Fill in \`"description"\` in \`game.json\`: one or two sentences about the game. Leave \`"owner"\` and \`"cover"\` alone, because the app fills those in.
+- Keep each file under 50 MB, and leave out things the game doesn't need, such as \`node_modules\`.
+- The game will be public. Don't include passwords, keys, private information, or art and music that isn't theirs to share. Point it out if you find any.
+
+When it's ready, tell them to press "Play your game" in the Friends Game Library app. Then write \`pull-request.md\` next to this file, in plain words and without file names. Only say what is true:
+
+\`\`\`
+## In one sentence
+What the new game is, such as: Space Frogs is a new game where frogs race through asteroids.
+
+## What changed
+- Two to four short points about how it plays.
+\`\`\`
+`
+
 const RULES = `# Changing a friend's game
 
 The game is in the \`game\` folder. It belongs to someone else, so keep the change small.
@@ -67,10 +91,35 @@ export class Changes {
     await this.library.save()
   }
 
+  // A new game starts as an empty folder with a card. Claude fills it, and it's sent the same way as a change.
+  async add(title) {
+    const name = title.replace(/\s+/g, ' ').trim()
+    const base = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || 'game'
+    let slug = base
+    for (let next = 2; Object.hasOwn(this.all, slug) || Object.hasOwn(this.library.state.games, slug) || existsSync(join(this.folder, slug)); next++) slug = `${base}-${next}`
+    const dir = join(this.folder, slug)
+    await mkdir(join(dir, 'game'), { recursive: true })
+    await mkdir(join(dir, 'pictures'))
+    await writeFile(join(dir, 'game', 'game.json'), JSON.stringify({ title: name, owner: '', description: '', cover: 'cover.jpg', start: 'index.html' }, null, 2) + '\n')
+    await writeFile(join(dir, 'AGENTS.md'), NEW_RULES)
+    await writeFile(join(dir, 'CLAUDE.md'), '@AGENTS.md\n')
+    this.all[slug] = { dir, adding: true, game: { title: name, files: {} }, branch: null, head: null, number: null, shots: {}, played: null }
+    await this.library.save()
+    return slug
+  }
+
+  // New games that aren't in the library yet.
+  adding() {
+    return Object.entries(this.all).filter(([slug, change]) => change.adding && !Object.hasOwn(this.library.state.games, slug)).map(([slug, { game, number }]) => ({ slug, title: game.title, number }))
+  }
+
   // The link that opens the Claude app on this folder. The person still presses send there.
   claudeLink(slug, wish) {
-    const prompt = `${wish}\n\nRead AGENTS.md in this folder first. Make only this change to the game in the game folder, and leave everything else as it is.`
-    return `claude://code/new?folder=${encodeURIComponent(this.get(slug).dir)}&q=${encodeURIComponent(prompt)}`
+    const { dir, adding } = this.get(slug)
+    const prompt = adding
+      ? `${wish}\n\nRead AGENTS.md in this folder first. Get this game ready in the game folder, so I can add it to my friends' game library.`
+      : `${wish}\n\nRead AGENTS.md in this folder first. Make only this change to the game in the game folder, and leave everything else as it is.`
+    return `claude://code/new?folder=${encodeURIComponent(dir)}&q=${encodeURIComponent(prompt)}`
   }
 
   async files(slug) {
@@ -141,8 +190,11 @@ export class Changes {
   // The changed game, read straight from the folder.
   async playable(slug) {
     const files = Object.fromEntries([...(await this.files(slug))].map(([path, local]) => [path, { local }]))
-    const card = files['game.json'] && readCard(await readFile(files['game.json'].local, 'utf8'), files)
-    if (!card?.start) throw new Error('game.json is broken or gone, so the game can\'t start. Put it back, or ask Claude to fix it.')
+    const { adding } = this.get(slug)
+    const text = files['game.json'] ? await readFile(files['game.json'].local, 'utf8') : ''
+    // A new game gets its cover from the first picture, so it can be missing until then.
+    const card = readCard(text, adding ? { ...files, [coverOf(text)]: {} } : files)
+    if (!card) throw new Error(adding ? "The game isn't ready to play yet. Ask Claude to finish it, or to fix game.json." : "game.json is broken or gone, so the game can't start. Put it back, or ask Claude to fix it.")
     return { ...card, files }
   }
 
@@ -172,7 +224,9 @@ export class Changes {
     const pull = number ? await this.library.ask(`pulls/${number}`).catch(() => null) : null
     return {
       files, pictures, number,
-      many: files.length > MANY_FILES,
+      adding: Boolean(change.adding),
+      ready: !change.adding || (await this.playable(slug).then(() => true, () => false)),
+      many: !change.adding && files.length > MANY_FILES,
       finished: pull && pull.state !== 'open' ? (pull.merged ? 'merged' : 'closed') : null,
       draft: { sentence: plain(draft['in one sentence'] ?? ''), changed: plain(draft['what changed'] ?? ''), proof: change.played?.version === version ? played(change.played.seconds) : '' },
     }
@@ -190,8 +244,13 @@ export class Changes {
     const change = this.get(slug)
     const { github } = this.library
     if (!github.login) throw new Error('Sign in with GitHub first.')
-    const files = await this.different(slug)
+    let files = await this.different(slug)
     if (!files.length) throw new Error('Nothing in the game has changed yet.')
+    if (change.adding) {
+      if (!this.goodPictures(slug, await this.version(slug, files)).includes('after')) throw new Error('Play your game first. The app takes a picture while you play.')
+      await this.finishCard(slug)
+      files = await this.different(slug)
+    }
     const now = await this.files(slug)
     for (const { path } of files)
       if (now.has(path) && (await stat(now.get(path))).size > MAX_MB * 1024 * 1024) throw new Error(`${path} is too big. Keep each file under ${MAX_MB} MB.`)
@@ -205,7 +264,15 @@ export class Changes {
       const sha = now.has(path) ? await this.upload(await readFile(now.get(path))) : null
       items.push({ path: `games/${slug}/${path}`, mode: '100644', type: 'blob', sha })
     }
-    const head = await this.commit(change.game.commit, change.head ?? change.game.commit, items, headline)
+    // A new game is all theirs, so it always goes on top of the newest version. That way two new games never get in each other's way.
+    let from = change.game.commit
+    let parents = [change.head ?? from]
+    if (change.adding) {
+      from = (await this.library.ask('commits/main')).sha
+      parents = change.head ? [change.head, from] : [from]
+      items.push(await this.ownerLine(slug, from))
+    }
+    const head = await this.commit(from, parents, items, headline)
     if (change.head) await github.write('PATCH', `git/refs/heads/${change.branch}`, { sha: head })
     else {
       const branch = `${github.login}/${slug}-${randomUUID().slice(0, 6)}`
@@ -223,17 +290,45 @@ export class Changes {
     return change.number
   }
 
+  // Fills in who made it and the cover, right before sending. The game itself stays the same, so the picture and play time still count.
+  async finishCard(slug) {
+    const change = this.get(slug)
+    const path = join(change.dir, 'game', 'game.json')
+    const card = JSON.parse(await readFile(path, 'utf8'))
+    if (typeof card.description !== 'string' || !card.description.trim()) throw new Error('The game needs a short description. Ask Claude to add one to game.json.')
+    const files = await this.files(slug)
+    if (!files.has(card.cover)) {
+      card.cover = 'cover.jpg'
+      await copyFile(this.picture(slug, 'after'), join(change.dir, 'game', 'cover.jpg'))
+    }
+    card.owner = this.library.github.login
+    await writeFile(path, JSON.stringify(card, null, 2) + '\n')
+    const version = await this.version(slug)
+    change.shots.after.version = version
+    if (change.played) change.played.version = version
+    await this.library.save()
+  }
+
+  // Makes the person the one who approves changes to their game.
+  async ownerLine(slug, commit) {
+    const { content } = await this.library.ask(`contents/${OWNERS}?ref=${commit}`)
+    const text = Buffer.from(content, 'base64').toString()
+    const line = `/games/${slug}/ @${this.library.github.login}`
+    const next = text.split('\n').includes(line) ? text : `${text.trimEnd()}\n${line}\n`
+    return { path: OWNERS, mode: '100644', type: 'blob', sha: await this.upload(Buffer.from(next)) }
+  }
+
   async upload(data) {
     return (await this.library.github.write('POST', 'git/blobs', { content: data.toString('base64'), encoding: 'base64' })).sha
   }
 
-  async commit(from, parent, items, message) {
+  async commit(from, parents, items, message) {
     const { github } = this.library
     const { tree: base } = await this.library.ask(`git/commits/${from}`)
     const tree = await github.write('POST', 'git/trees', { base_tree: base.sha, tree: items })
     // GitHub's own address for the person, so their real email doesn't end up in public.
     const author = { name: github.login, email: `${github.saved.id}+${github.login}@users.noreply.github.com` }
-    return (await github.write('POST', 'git/commits', { message, tree: tree.sha, parents: [parent], author })).sha
+    return (await github.write('POST', 'git/commits', { message, tree: tree.sha, parents, author })).sha
   }
 
   // Pictures go on the proof branch, so they don't make the games bigger.
@@ -246,7 +341,7 @@ export class Changes {
     }
     for (let tries = 1; ; tries++) {
       const { object } = await this.library.ask('git/ref/heads/proof')
-      const next = await this.commit(object.sha, object.sha, items, `Pictures for ${branch}`)
+      const next = await this.commit(object.sha, [object.sha], items, `Pictures for ${branch}`)
       try {
         await this.library.github.write('PATCH', 'git/refs/heads/proof', { sha: next })
         break
@@ -255,6 +350,14 @@ export class Changes {
       }
     }
     return items.map(({ path }, index) => `![${pictures[index] === 'before' ? 'Before' : 'After'}](https://github.com/${this.library.repo}/blob/proof/${path}?raw=true)`)
+  }
+}
+
+function coverOf(text) {
+  try {
+    return String(JSON.parse(text).cover)
+  } catch {
+    return ''
   }
 }
 

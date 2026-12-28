@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,6 +57,7 @@ let sentPull = null
 for (const part of ['git/blobs', 'git/trees', 'git/commits', 'git/refs']) sent[`POST ${part}`] = () => {}
 sent['PATCH git/refs/heads/proof'] = () => {}
 sent['POST pulls'] = (body) => (sentPull = body)
+page4['contents/.github/CODEOWNERS'] = () => ({ content: Buffer.from('* @mc5161876-rgb\n').toString('base64') })
 page4['git/ref/heads/proof'] = () => ({ object: { sha: 'a'.repeat(40) } })
 page4['pulls/12'] = () => ({ state: 'open' })
 const mine = mkdtempSync(join(tmpdir(), 'library-changes-'))
@@ -238,6 +239,42 @@ try {
   execFileSync(process.execPath, [join(app, '../scripts/check-pr.mjs')], { env: { ...process.env, PR_BODY: sentPull.body, CHANGED_FILES: 'games/fox-two/index.html' } })
   await page.locator('#change .close').click()
   await page.getByRole('button', { name: 'Keep changing it' }).waitFor()
+
+  // Add a new game: Claude fills the folder, the app does the rest.
+  await page.getByRole('button', { name: 'Add a game' }).click()
+  await page.locator('#new-name').fill('Space Frogs')
+  await page.locator('#new-wish').fill("It's in my Downloads in a folder called frogs")
+  if (shots) await page.screenshot({ path: join(shots, 'add.png') })
+  await page.locator('#new-go').click()
+  await page.getByText('Not yet. When Claude is done').waitFor()
+  assert.equal(new URL(await electron.evaluate(() => globalThis.opened)).searchParams.get('folder'), join(mine, 'space-frogs'))
+  const card2 = join(mine, 'space-frogs/game/game.json')
+  writeFileSync(card2, JSON.stringify({ ...JSON.parse(readFileSync(card2, 'utf8')), description: 'Frogs race through asteroids.' }))
+  writeFileSync(join(mine, 'space-frogs/game/index.html'), '<title>Frogs</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:#14342b;font-size:22vh">🐸🚀')
+  writeFileSync(join(mine, 'space-frogs/pull-request.md'), '## In one sentence\nSpace Frogs is a new racing game.\n\n## What changed\n- Race a frog through asteroids\n')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.getByText('Yes, it has 2 files').waitFor()
+  const frogs = electron.waitForEvent('window')
+  await page.getByRole('button', { name: 'Play your game' }).click()
+  await (await frogs).getByText('🐸').waitFor()
+  await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] }))
+  await page.locator('#change-pictures img').waitFor()
+  await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
+  await page.waitForFunction(() => document.getElementById('pr-proof').value)
+  if (shots) {
+    await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = 0))
+    await page.screenshot({ path: join(shots, 'add-ready.png') })
+  }
+  await page.getByRole('button', { name: 'Send PR' }).click()
+  await page.getByRole('button', { name: 'Update pull request 12' }).waitFor()
+  assert.equal(sentPull.title, 'Space Frogs is a new racing game')
+  execFileSync(process.execPath, [join(app, '../scripts/check-pr.mjs')], { env: { ...process.env, PR_BODY: sentPull.body, CHANGED_FILES: 'games/space-frogs/index.html' } })
+  await page.locator('#change .close').click()
+  await page.getByRole('button', { name: 'Space Frogs (waiting for approval)' }).waitFor()
+  // The repo's own check has to like the card the app finished.
+  const added = join(mkdtempSync(join(tmpdir(), 'library-check-')), 'games')
+  cpSync(join(mine, 'space-frogs/game'), join(added, 'space-frogs'), { recursive: true })
+  execFileSync(process.execPath, [join(app, '../scripts/check-games.mjs'), added])
   if (shots) {
     await page.setViewportSize({ width: 520, height: 900 })
     await page.screenshot({ path: join(shots, 'narrow.png') })

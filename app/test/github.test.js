@@ -87,6 +87,9 @@ test('only the owner can approve something into the game', async () => {
   assert.equal((await can({ files: [{ filename: 'games/frogs/a.js' }, { filename: 'README.md' }], reviews: [review('sam', 'APPROVED')] }, 'ana')).merge, false)
   assert.deepEqual(await can({}, null), { talk: false, review: false, merge: false })
   assert.equal((await can({ pull: { user: { login: 'me' } } }, 'me')).merge, true)
+  // Sam changes Sam's own game, so the library's owner looks at it and merges it.
+  const own = { pull: { user: { login: 'sam' } }, reviews: [review('me', 'APPROVED')] }
+  assert.deepEqual([(await can(own, 'me')).merge, (await can(own, 'sam')).merge], [true, false])
 })
 
 test('shows what friends said, but not strangers, and never plays code from strangers', async () => {
