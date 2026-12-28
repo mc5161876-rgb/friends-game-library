@@ -107,6 +107,8 @@ async function play(slug) {
   window.webContents.on('will-redirect', (event) => {
     if (event.isMainFrame && !stays(event.url)) event.preventDefault()
   })
+  // A game may ask "are you sure?" when it closes. Here that would silently stop the window from closing.
+  window.webContents.on('will-prevent-unload', (event) => event.preventDefault())
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.key !== 'F11') return
     event.preventDefault()

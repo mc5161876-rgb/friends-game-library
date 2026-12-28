@@ -70,7 +70,12 @@ try {
   assert.equal(new URL(game.url()).host, 'fox-two')
   if (shots) await game.screenshot({ path: join(shots, 'game.png') })
   await page.waitForFunction(() => document.querySelector('[data-slug="fox-two"]').textContent === 'Play')
+  // Closing works even when a game asks "are you sure?", and the game opens again afterwards.
+  await game.evaluate(() => addEventListener('beforeunload', (event) => event.preventDefault()))
+  await game.mouse.click(5, 5)
+  const closed = game.waitForEvent('close')
   await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).close())
+  await closed
   const again = electron.waitForEvent('window')
   await page.locator('[data-slug="fox-two"]').click()
   await (await again).waitForSelector('h1')
