@@ -1,0 +1,29 @@
+name: Try drawing flags on an Intel Mac
+on: push
+permissions: { contents: read }
+jobs:
+  try:
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26-intel] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir t && cd t && npm init -y >/dev/null && npm i electron@45.8.2 >/dev/null 2>&1
+          cat > main.js <<'J'
+          const { app, BrowserWindow } = require('electron')
+          app.whenReady().then(async () => {
+            const w = new BrowserWindow({ show: true })
+            await w.loadURL('data:text/html,<canvas></canvas>')
+            console.log('RESULT', await w.webContents.executeJavaScript(`(()=>{const g=document.querySelector('canvas').getContext('webgl2');if(!g)return 'none';const e=g.getExtension('WEBGL_debug_renderer_info');return g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)})()`))
+            app.exit()
+          })
+          J
+          try() { echo "FLAGS $*"; perl -e 'alarm 40; exec @ARGV' npx electron "$@" main.js 2>&1 | grep -E "RESULT|SwiftShader|swiftshader" | head -4 || true; }
+          find node_modules/electron/dist -iname "*swiftshader*"
+          try --no-sandbox
+          try --no-sandbox --ignore-gpu-blocklist
+          try --no-sandbox --use-gl=angle --use-angle=swiftshader-webgl --enable-unsafe-swiftshader --ignore-gpu-blocklist
+          try --no-sandbox --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --in-process-gpu
+          try --no-sandbox --use-gl=angle --use-angle=gl --ignore-gpu-blocklist
+          try --no-sandbox --use-gl=angle --use-angle=metal --ignore-gpu-blocklist
+          try --no-sandbox --disable-gpu --enable-unsafe-swiftshader
