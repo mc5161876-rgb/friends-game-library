@@ -14,7 +14,7 @@ const MOST_PAGES = 10
 export const INVITED = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']
 const COLORS = ['tomato', 'yolk', 'cobalt', 'plum', 'leaf', 'tangerine']
 
-const gitHash = (data) => createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
+export const gitHash = (data) => createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex')
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/')
 
 export function isHttps(value) {
@@ -55,9 +55,9 @@ export function cleanName(name) {
   return clean && [...clean].length <= 20 ? clean : null
 }
 
-// Turns a pull request into a news post, using the headings from the PR template.
-export function readPost(pull) {
-  const body = (pull.body ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r/g, '')
+// Splits a pull request's description at its headings.
+export function readSections(text) {
+  const body = (text ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r/g, '')
   const sections = {}
   let current = null
   for (const line of body.split('\n')) {
@@ -65,6 +65,12 @@ export function readPost(pull) {
     if (heading) sections[(current = heading[1].toLowerCase())] = ''
     else if (current) sections[current] += line + '\n'
   }
+  return sections
+}
+
+// Turns a pull request into a news post, using the headings from the PR template.
+export function readPost(pull) {
+  const sections = readSections(pull.body)
   const section = (name) => plain(sections[name] ?? '')
   const pictures = [...(sections.pictures ?? '').matchAll(/!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)|<img\b[^>]*\bsrc="(https:\/\/[^"]+)"/g)]
   return {

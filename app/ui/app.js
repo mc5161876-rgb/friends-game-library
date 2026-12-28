@@ -54,7 +54,16 @@ function gameCard(game) {
   button.onclick = () => play(game)
   const title = make('h3', '', game.title)
   title.id = `title-${game.slug}`
-  text.append(title, make('p', 'by', `Made by ${nameOf(game.owner)}`), make('p', '', game.description), button)
+  const buttons = make('div', 'game-buttons')
+  buttons.append(button)
+  if (!game.online) {
+    const change = make('button', 'change', playing.get(`change-${game.slug}`) ?? (game.changing ? 'Keep changing it' : 'Change this game'))
+    change.dataset.slug = `change-${game.slug}`
+    change.setAttribute('aria-describedby', `title-${game.slug}`)
+    change.onclick = () => openChange(game)
+    buttons.append(change)
+  }
+  text.append(title, make('p', 'by', `Made by ${nameOf(game.owner)}`), make('p', '', game.description), buttons)
   const note = gameNote(game)
   if (note) text.append(make('p', failed.has(game.slug) ? 'note wrong' : 'note', note))
   card.append(cover, text)
@@ -211,6 +220,112 @@ async function act(work) {
   $('pull').removeAttribute('aria-busy')
 }
 
+// "Change this game": Claude edits a copy, and this page shows what's different, takes pictures and sends the PR.
+let change = null
+const FIELDS = { sentence: 'pr-sentence', changed: 'pr-changed', proof: 'pr-proof' }
+
+async function openChange(game) {
+  const key = `change-${game.slug}`
+  if (playing.has(key)) return
+  if (!game.changing) {
+    failed.delete(game.slug)
+    playing.set(key, 'Getting a copy')
+    draw()
+    const problem = await window.library.change.start(game.slug)
+    playing.delete(key)
+    if (problem) failed.set(game.slug, problem)
+    draw()
+    if (problem) return
+  }
+  $('change-details').open = false
+  change = { slug: game.slug, title: game.title, files: [], pictures: {}, loading: true }
+  $('wish').value = ''
+  for (const id of Object.values(FIELDS)) {
+    $(id).value = ''
+    delete $(id).dataset.typed
+  }
+  drawChange()
+  $('change').showModal()
+  lookAtChange()
+}
+
+async function lookAtChange(problem) {
+  const { slug, title } = change
+  const next = await window.library.change.look(slug)
+  if (change?.slug !== slug) return
+  change = { files: [], pictures: {}, ...next, slug, title, problem: problem ?? next.problem }
+  // Claude writes a first draft. It never replaces what the person typed.
+  for (const [field, id] of Object.entries(FIELDS)) if (next.draft?.[field] && !$(id).dataset.typed) $(id).value = next.draft[field]
+  drawChange()
+}
+
+async function doChange(work) {
+  if (busy) return
+  busy = true
+  $('change').setAttribute('aria-busy', 'true')
+  const { slug } = change
+  const problem = await work(slug)
+  busy = false
+  $('change').removeAttribute('aria-busy')
+  if (change?.slug === slug) await lookAtChange(problem)
+  return !problem
+}
+
+function drawChange() {
+  const { title, files, pictures, many, number, finished, loading, problem } = change
+  const count = `${files.length} ${files.length === 1 ? 'file' : 'files'}`
+  $('change-title').textContent = `Change ${title}`
+  $('change-steps').hidden = Boolean(finished)
+  $('change-finished').hidden = !finished
+  $('change-finished').textContent = finished === 'merged' ? `Pull request ${number} was merged. Everyone plays your change now.` : `Pull request ${number} was closed without merging.`
+  $('change-count').className = many ? 'warning' : ''
+  $('change-count').textContent = loading ? 'Looking' : !files.length ? 'Nothing yet. When Claude is done, come back here.' : many ? `${count}. That's a lot for one small change. Ask Claude to put back everything you didn't ask for.` : `${count}. Everything else in the game is untouched.`
+  if (many) $('change-details').open = true
+  $('change-files').replaceChildren(...files.map((file) => {
+    const row = make('li')
+    const back = make('button', 'quiet', 'Put back')
+    back.setAttribute('aria-label', `Put back ${file.path}`)
+    back.onclick = () => doChange((slug) => window.library.change.putBack(slug, file.path))
+    row.append(make('span', '', `${file.path} (${file.did})`), back)
+    return row
+  }))
+  $('picture-hint').textContent = `While you play, the app takes a picture for your PR. Press ${navigator.platform.startsWith('Mac') ? '⌘P' : 'Ctrl+P'} to pick the moment yourself. The old version is only for comparing, so you can skip it.`
+  $('change-pictures').replaceChildren(...[['after', 'Play your version', 'After'], ['before', 'Play the old version', 'Before']].map(([which, words, label]) => {
+    const figure = make('figure')
+    if (pictures[which]) {
+      const image = make('img')
+      image.src = pictures[which]
+      image.alt = label
+      figure.append(image)
+    } else figure.append(make('p', 'no-picture', which === 'after' ? 'Play your version to get a picture' : 'No picture of the old version yet'))
+    const button = make('button', which === 'after' && files.length ? 'go' : 'quiet', words)
+    button.onclick = () => doChange((slug) => window.library.change.play(slug, which))
+    figure.append(make('figcaption', '', label), button)
+    return figure
+  }))
+  const { ready, login } = view.account
+  $('change-send').textContent = !login && ready ? 'Sign in with GitHub to send it' : number ? `Update pull request ${number}` : 'Send PR'
+  $('change-send').disabled = !ready
+  $('change-send-hint').textContent = !ready ? "Sending from the app isn't switched on yet. The library's owner has to set up signing in first." : number ? "It's sent. Friends can play it and talk about it in the news." : 'Nothing changes for anyone until the owner approves it.'
+  $('change-problem').hidden = !problem
+  $('change-problem').textContent = problem ?? ''
+  const drop = make('button', 'quiet', finished ? 'Clean up, so you can start a new change' : 'Throw this change away')
+  const really = async () => {
+    const { slug } = change
+    if (await doChange(() => window.library.change.throwAway(slug))) $('change').close()
+  }
+  drop.onclick = () => {
+    if (finished) return really()
+    const yes = make('button', 'quiet', 'Yes, move it to the trash')
+    const no = make('button', 'go', 'Keep it')
+    yes.onclick = really
+    no.onclick = drawChange
+    $('change-throw').replaceChildren(yes, no)
+    no.focus()
+  }
+  $('change-throw').replaceChildren(drop)
+}
+
 // Signing in shows a short code to type on GitHub. The code arrives with the view.
 async function openSignIn() {
   if (!$('sign-in').open) $('sign-in').showModal()
@@ -218,6 +333,7 @@ async function openSignIn() {
   if (!$('sign-in').open || problem || !view.account.login) return drawSignIn()
   $('sign-in').close()
   if ($('post').open) loadPull()
+  if ($('change').open) drawChange()
 }
 
 function drawSignIn() {
@@ -374,8 +490,16 @@ $('pull-send').onclick = () => {
 $('pull-approve').onclick = () => act(() => window.library.review(pull.number, pull.sha, true, $('pull-words').value))
 $('pull-changes').onclick = () => act(() => window.library.review(pull.number, pull.sha, false, $('pull-words').value))
 $('pull-sign-in').onclick = openSignIn
+$('change-claude').onclick = () => doChange((slug) => window.library.change.claude(slug, $('wish').value))
+$('change-folder').onclick = () => doChange((slug) => window.library.change.folder(slug))
+$('change-send').onclick = () => (view.account.login ? doChange((slug) => window.library.change.send(slug, Object.fromEntries(Object.entries(FIELDS).map(([field, id]) => [field, $(id).value])))) : openSignIn())
+for (const id of Object.values(FIELDS)) $(id).oninput = () => ($(id).dataset.typed = 'yes')
+$('change').onclose = () => (change = null)
+// Coming back from Claude or from the game: show what's different now.
+window.onfocus = () => change && !busy && lookAtChange(change.problem)
+window.library.change.onPicture((slug) => change?.slug === slug && lookAtChange())
 $('post').onclose = () => (pull = null)
-for (const dialog of document.querySelectorAll('#post, #person'))
+for (const dialog of document.querySelectorAll('#post, #person, #change'))
   dialog.onclick = (event) => (event.target === dialog || event.target.matches('.close')) && dialog.close()
 window.library.onView((next) => {
   view = next
@@ -383,7 +507,7 @@ window.library.onView((next) => {
 })
 window.library.onProgress((slug, progress) => {
   if (!playing.has(slug)) return
-  playing.set(slug, progress < 1 ? `Getting ${Math.floor(progress * 100)}%` : 'Opening')
+  playing.set(slug, progress < 1 ? `Getting ${Math.floor(progress * 100)}%` : slug.startsWith('change-') ? 'Getting a copy' : 'Opening')
   const button = document.querySelector(`[data-slug="${slug}"]`)
   if (button) button.textContent = playing.get(slug)
 })

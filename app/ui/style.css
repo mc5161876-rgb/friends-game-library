@@ -34,7 +34,10 @@ button { font: inherit; color: inherit; cursor: pointer }
 .game .by + p { margin-top: 8px }
 .game .note { grid-column: 1 / -1; margin-top: 12px; color: #b9cfdf; font-size: 15px }
 .game .wrong { color: #ffd2ca }
-.play { grid-column: 2; grid-row: 1 / span 3; align-self: start; min-width: 118px; padding: 15px 22px 11px; border: 0; border-radius: 10px; background: var(--yolk); color: var(--ink); font-size: 22px; font-weight: 800 }
+.game-buttons { display: grid; grid-column: 2; grid-row: 1 / span 3; align-self: start; gap: 10px }
+.change { padding: 8px 12px; border: 2px solid #b9cfdf; border-radius: 10px; background: none; font-size: 15px; font-weight: 700 }
+.change:hover { background: #ffffff1f }
+.play { min-width: 118px; padding: 15px 22px 11px; border: 0; border-radius: 10px; background: var(--yolk); color: var(--ink); font-size: 22px; font-weight: 800 }
 .play:hover { background: #ffd55f }
 .game :focus-visible { outline-color: #fff }
 
@@ -108,5 +111,26 @@ textarea { padding: 10px 12px; border: 2px solid var(--ink); border-radius: 8px;
 #sign-in h2 { margin-bottom: 14px; font-size: 32px; font-weight: 800 }
 #sign-in-code { margin: 18px 0; font: 800 44px/1.1 Grandstander, sans-serif; user-select: text }
 button:disabled { cursor: default; opacity: .6 }
+
+#change-title { font-size: 32px; font-weight: 800 }
+#change[aria-busy=true] { cursor: progress }
+#change-steps { display: grid; gap: 30px; margin: 22px 0 }
+#change-steps section { display: grid; gap: 10px }
+#change-steps h3 { font-size: 21px }
+#change-steps label { font-weight: 700 }
+#change-steps .buttons { margin: 0 }
+#change-finished { margin: 18px 0 }
+.hint { color: var(--soft); font-size: 15px }
+.warning { padding: 10px 14px; border-left: 6px solid var(--yolk); background: #fff6da }
+#change-details summary { cursor: pointer; font-weight: 700 }
+#change-files { display: grid; gap: 8px; margin-top: 10px; max-height: 260px; padding: 0; overflow: auto; list-style: none }
+#change-files li { display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere }
+#change-folder { margin-top: 14px; font-size: 15px }
+#change-files .quiet { flex: none; padding: 4px 10px; font-size: 15px }
+#change-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px }
+#change-pictures figure { display: grid; align-content: start; justify-items: start; gap: 8px }
+#change-pictures img, .no-picture { width: 100%; aspect-ratio: 16/10; object-fit: cover }
+.no-picture { display: grid; place-items: center; border: 2px dashed var(--soft); color: var(--soft); font-size: 15px }
+#pr-sentence { padding: 10px 12px; border: 2px solid var(--ink); border-radius: 8px; background: var(--paper); color: inherit; font: inherit }
 
 @media (prefers-reduced-motion: no-preference) { .post { transition: rotate .15s } }

@@ -47,5 +47,5 @@ export async function sendGameFile(library, slug, game, request) {
   if (!path || path.endsWith('/')) path += 'index.html'
   const file = Object.hasOwn(game.files, path) ? game.files[path] : null
   if (!file) return new Response('Not found', { status: 404 })
-  return sendFile(library.filePath(file.hash), typeOf(path), request)
+  return sendFile(file.local ?? library.filePath(file.hash), typeOf(path), request)
 }
