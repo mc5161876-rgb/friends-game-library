@@ -6,11 +6,10 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const { _electron } = require('playwright-core')
-const app = fileURLToPath(new URL('..', import.meta.url))
+const app = join(import.meta.dirname, '..') // No slash at the end: Windows can't start the app with one.
 const shots = process.argv[2]
 if (shots) mkdirSync(shots, { recursive: true })
 const git = (...args) => execFileSync('git', args, { cwd: join(app, '..'), maxBuffer: 1e9 })
