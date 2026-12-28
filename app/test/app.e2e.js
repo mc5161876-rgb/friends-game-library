@@ -39,9 +39,11 @@ const server = createServer((request, response) => {
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
+// Test computers have no graphics card, so draw in software. Macs have a pretend one that works better.
+const drawing = process.platform === 'darwin' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
 const electron = await _electron.launch({
   executablePath: require('electron'),
-  args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', app],
+  args: ['--no-sandbox', ...drawing, app],
   env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base },
 })
 try {
@@ -61,7 +63,12 @@ try {
   const opened = electron.waitForEvent('window')
   await page.locator('[data-slug="fox-two"]').click()
   const game = await opened
-  await game.waitForFunction(() => document.body.dataset.state === 'menu', null, { timeout: 90_000 })
+  game.on('console', (message) => message.type() === 'error' && console.log('Game:', message.text()))
+  game.on('pageerror', (error) => console.log('Game:', error.message))
+  await game.waitForFunction(() => document.body.dataset.state === 'menu', null, { timeout: 90_000 }).catch(async (error) => {
+    console.log('Game stuck at:', await game.locator('#step').textContent())
+    throw error
+  })
   assert.equal(new URL(game.url()).protocol, 'game:')
   assert.deepEqual(await game.evaluate(() => [typeof window.library, typeof window.require, typeof process]), ['undefined', 'undefined', 'undefined'])
   // A game can't send its window somewhere else.
