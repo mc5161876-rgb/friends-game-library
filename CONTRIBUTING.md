@@ -43,7 +43,15 @@ If your game is already online, use `"url": "https://..."` in place of `"start"`
 
 ## Change someone's game
 
-Make a branch, change the files in that game's folder, play it to make sure it works, and open a pull request. Change one thing at a time, so it's easy to review.
+In the app:
+
+1. Press **Change this game**. You get your own copy of the newest version, so you can't break the real one.
+2. Say what you want to change, and press **Open Claude**. Pick one small thing, so it's easy to review.
+3. Come back to the app to see which files are different. **Put back** undoes anything you didn't ask for.
+4. Play your version, and take a picture while you play.
+5. Press **Send PR**. The app makes the branch, the commit and the pull request for you.
+
+Without the app, make a branch, change the files in that game's folder, play it to make sure it works, and open a pull request.
 
 Breakline's code is in [its own repo](https://github.com/mc5161876-rgb/breakline), so open pull requests for it there.
 

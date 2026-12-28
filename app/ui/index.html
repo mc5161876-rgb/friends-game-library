@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' cover: https://github.com https://*.githubusercontent.com https://*.s3.amazonaws.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: cover: https://github.com https://*.githubusercontent.com https://*.s3.amazonaws.com">
 <title>Friends Game Library</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -50,6 +50,42 @@
     <div id="pull-merge" class="buttons"></div>
   </section>
   <button id="post-link" class="quiet">Open the pull request on GitHub</button>
+</dialog>
+<dialog id="change" aria-labelledby="change-title">
+  <button class="quiet close">Close</button>
+  <h2 id="change-title"></h2>
+  <p id="change-finished" hidden></p>
+  <div id="change-steps">
+    <section>
+      <label for="wish">What do you want to change? Pick one small thing.</label>
+      <textarea id="wish" rows="2" placeholder="Make the missiles leave a longer smoke trail"></textarea>
+      <div class="buttons"><button id="change-claude" class="go">Open Claude</button><button id="change-folder" class="quiet">Open the folder</button></div>
+      <p class="hint">Claude gets its own copy of the game, so nothing you do here can break the real one. Press send in Claude to start.</p>
+    </section>
+    <section>
+      <h3>What's different so far</h3>
+      <p id="change-count" role="status"></p>
+      <ul id="change-files"></ul>
+    </section>
+    <section>
+      <h3>Play it and take pictures</h3>
+      <p id="picture-hint" class="hint"></p>
+      <div id="change-pictures"></div>
+    </section>
+    <section id="change-form">
+      <h3>Send your pull request (PR)</h3>
+      <label for="pr-sentence">What will players notice? One sentence.</label>
+      <input id="pr-sentence" maxlength="120">
+      <label for="pr-changed">What changed? A few short points.</label>
+      <textarea id="pr-changed" rows="3"></textarea>
+      <label for="pr-proof">What did you play to make sure it works?</label>
+      <textarea id="pr-proof" rows="2"></textarea>
+      <div class="buttons"><button id="change-send" class="go"></button></div>
+      <p id="change-send-hint" class="hint"></p>
+    </section>
+  </div>
+  <p id="change-problem" class="problem" role="alert" hidden></p>
+  <div id="change-throw" class="buttons"></div>
 </dialog>
 <dialog id="person" aria-labelledby="person-name">
   <button class="quiet close">Close</button>

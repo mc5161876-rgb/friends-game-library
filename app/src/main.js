@@ -3,6 +3,7 @@ import updater from 'electron-updater'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { readFile, rm, writeFile } from 'node:fs/promises'
+import { Changes } from './changes.js'
 import { GitHub } from './github.js'
 import { isHttps, Library, REPO } from './library.js'
 import { readPull, whatICanDo } from './pull.js'
@@ -15,7 +16,7 @@ const UPDATE_EVERY = 6 * 60 * 60_000
 const RELEASES = `https://github.com/${REPO}/releases/latest`
 
 // Tests point these at a pretend GitHub. An installed app ignores them.
-const testing = app.isPackaged ? {} : { folder: process.env.LIBRARY_FOLDER, api: process.env.LIBRARY_API, raw: process.env.LIBRARY_RAW, web: process.env.LIBRARY_WEB, clientId: process.env.LIBRARY_CLIENT_ID }
+const testing = app.isPackaged ? {} : { folder: process.env.LIBRARY_FOLDER, api: process.env.LIBRARY_API, raw: process.env.LIBRARY_RAW, web: process.env.LIBRARY_WEB, clientId: process.env.LIBRARY_CLIENT_ID, changes: process.env.LIBRARY_CHANGES }
 if (testing.folder) app.setPath('userData', testing.folder)
 
 protocol.registerSchemesAsPrivileged([
@@ -38,6 +39,12 @@ const library = new Library({
   github,
   ...(testing.raw && { raw: testing.raw }),
 })
+// In the home folder, because Macs ask for permission before an app can use Documents.
+const changes = new Changes({
+  library,
+  folder: testing.changes ?? join(app.getPath('home'), 'Friends Game Library'),
+  trash: (path) => shell.trashItem(path),
+})
 const gameWindows = new Map()
 let home
 let problem = null
@@ -57,6 +64,7 @@ function view() {
       description: game.description,
       cover: `cover://${slug}/${game.files[game.cover].hash}`,
       online: Boolean(game.url),
+      changing: Object.hasOwn(changes.all, slug),
       downloaded: Boolean(ready[slug]),
       size: Object.values(game.files).reduce((sum, file) => sum + file.size, 0),
     })),
@@ -113,7 +121,26 @@ async function playPull(number, sha, slug) {
   await openGame({ key, slug, game, title: `${game.title}, pull request ${number}`, storage: `${key}-${sha}` })
 }
 
-async function openGame({ key, slug, game, title, storage }) {
+// While someone changes a game, they can play the old version and theirs, and take a picture of each.
+async function playChange(slug, which) {
+  const key = `${which}-${slug}`
+  gameWindows.get(key)?.destroy() // It may be showing files from before the last edit.
+  const { game: old } = changes.get(slug)
+  const game = which === 'before' ? old : await changes.playable(slug)
+  await openGame({ key, slug, game, title: `${old.title}, ${which === 'before' ? 'the old version' : 'your version'}. Press ${PICTURE_KEY} to take a picture`, storage: key, takePicture: (window) => takePicture(window, slug, which) })
+}
+
+const PICTURE_KEY = process.platform === 'darwin' ? '⌘P' : 'Ctrl+P'
+async function takePicture(window, slug, which) {
+  const picture = await window.webContents.capturePage()
+  const { width } = picture.getSize()
+  if (!width) return
+  await writeFile(changes.picture(slug, which), (width > 1600 ? picture.resize({ width: 1600 }) : picture).toJPEG(85))
+  if (!window.isDestroyed()) window.setTitle('Got it. The picture is in the library app.')
+  home?.webContents.send('change', slug)
+}
+
+async function openGame({ key, slug, game, title, storage, takePicture }) {
   // Each game gets its own storage, and no access to the computer or to other games.
   const own = session.fromPartition(storage)
   if (own.protocol.isProtocolHandled('game')) own.protocol.unhandle('game')
@@ -152,7 +179,13 @@ async function openGame({ key, slug, game, title, storage }) {
   // A game may ask "are you sure?" when it closes. Here that would silently stop the window from closing.
   window.webContents.on('will-prevent-unload', (event) => event.preventDefault())
   window.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.key !== 'F11') return
+    if (input.type !== 'keyDown') return
+    if (takePicture && (process.platform === 'darwin' ? input.meta : input.control) && input.key.toLowerCase() === 'p') {
+      event.preventDefault()
+      if (!input.isAutoRepeat) takePicture(window).catch(() => window.isDestroyed() || window.setTitle("The picture didn't work. Try again."))
+      return
+    }
+    if (input.key !== 'F11') return
     event.preventDefault()
     window.setFullScreen(!window.isFullScreen())
   })
@@ -294,6 +327,43 @@ answer('skip-name', async () => {
   await library.skipName()
   show()
 })
+// Everything for "Change this game". The name of the game has to be one the library knows.
+const forGame = (work) => attempt(async (slug, ...rest) => {
+  if (!Object.hasOwn(library.state.games, slug) && !Object.hasOwn(changes.all, slug)) throw new Error("That game isn't in the library any more.")
+  await work(slug, ...rest)
+})
+answer('change-look', async (slug) => {
+  try {
+    return await changes.look(slug)
+  } catch (error) {
+    return { problem: error.message }
+  }
+})
+answer('change-start', forGame((slug) => changes.start(slug, (progress) => home?.webContents.send('progress', `change-${slug}`, progress))))
+answer('change-claude', forGame(async (slug, wish) => {
+  if (!words(wish)) throw new Error('Say what you want to change first.')
+  try {
+    await shell.openExternal(changes.claudeLink(slug, words(wish).slice(0, 4_000)))
+  } catch {
+    throw new Error("The Claude app didn't open. Get it from claude.com/download, or open the folder and use another AI app.")
+  }
+}))
+answer('change-folder', forGame(async (slug) => {
+  const problem = await shell.openPath(changes.get(slug).dir)
+  if (problem) throw new Error(problem)
+}))
+answer('change-play', forGame((slug, which) => playChange(slug, which === 'before' ? 'before' : 'after')))
+answer('change-put-back', forGame((slug, path) => changes.putBack(slug, String(path))))
+answer('change-throw-away', forGame(async (slug) => {
+  for (const which of ['before', 'after']) gameWindows.get(`${which}-${slug}`)?.destroy()
+  await changes.throwAway(slug)
+}))
+answer('change-send', forGame(async (slug, form) => {
+  const [sentence, changed, proof] = [words(form?.sentence), words(form?.changed), words(form?.proof)]
+  if (!sentence || !changed || !proof) throw new Error('Fill in all three boxes first, so the owner knows what they are looking at.')
+  await changes.send(slug, { sentence, changed, proof })
+  refresh()
+}))
 answer('update', () => (update === 'install' ? autoUpdater.quitAndInstall() : openLink(RELEASES)))
 
 if (!app.requestSingleInstanceLock()) app.quit()

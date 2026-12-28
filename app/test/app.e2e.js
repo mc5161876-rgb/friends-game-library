@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -52,6 +52,14 @@ const sent = {
   'POST pulls/4/reviews': (body) => reviews.push({ user: { login: me }, author_association: 'OWNER', submitted_at: ago(0), body: body.body, commit_id: body.commit_id, state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' }[body.event] }),
   'PUT pulls/4/merge': (body) => { assert.equal(body.sha, commit); Object.assign(activity.find((item) => item.number === 4), { state: 'closed', pull_request: { merged_at: ago(0) } }) },
 }
+// Sending a change: GitHub hands back a made-up name for everything it stores.
+let sentPull = null
+for (const part of ['git/blobs', 'git/trees', 'git/commits', 'git/refs']) sent[`POST ${part}`] = () => {}
+sent['PATCH git/refs/heads/proof'] = () => {}
+sent['POST pulls'] = (body) => (sentPull = body)
+page4['git/ref/heads/proof'] = () => ({ object: { sha: 'a'.repeat(40) } })
+page4['pulls/12'] = () => ({ state: 'open' })
+const mine = mkdtempSync(join(tmpdir(), 'library-changes-'))
 let typedCode = false
 const server = createServer(async (request, response) => {
   const path = decodeURIComponent(request.url)
@@ -63,8 +71,9 @@ const server = createServer(async (request, response) => {
     if (path === '/login/oauth/access_token') return response.end(JSON.stringify(typedCode ? { access_token: 'token', refresh_token: 'r', expires_in: 28800 } : { error: 'authorization_pending' }))
     assert.equal(request.headers.authorization, 'Bearer token')
     sent[`${request.method} ${part}`](JSON.parse(body))
-    return response.end('{}')
+    return response.end(JSON.stringify({ sha: 'b'.repeat(40), number: 12 }))
   }
+  if (part.startsWith('git/commits/')) return response.end(JSON.stringify({ tree: { sha: 'c'.repeat(40) } }))
   if (path === '/user') return response.end(JSON.stringify({ login: me, id: 1 }))
   if (page4[part]) return response.end(JSON.stringify(page4[part]()))
   if (part.startsWith('pulls/')) return response.writeHead(404).end('{}')
@@ -80,7 +89,7 @@ const drawing = process.platform === 'darwin' ? [] : ['--use-gl=angle', '--use-a
 const electron = await _electron.launch({
   executablePath: require('electron'),
   args: ['--no-sandbox', ...drawing, app],
-  env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base, LIBRARY_WEB: base, LIBRARY_CLIENT_ID: 'test' },
+  env: { ...process.env, LIBRARY_FOLDER: mkdtempSync(join(tmpdir(), 'library-app-')), LIBRARY_API: base, LIBRARY_RAW: base, LIBRARY_WEB: base, LIBRARY_CLIENT_ID: 'test', LIBRARY_CHANGES: mine },
 })
 try {
   await electron.context().route('https://github.com/**', (route) => route.fulfill({ path: join(app, '../games/fox-two/cover.webp') }))
@@ -175,6 +184,54 @@ try {
   const again = electron.waitForEvent('window')
   await page.locator('[data-slug="fox-two"]').click()
   await (await again).waitForSelector('h1')
+
+  // Change a game: Claude opens on a copy, the app shows what's different, and it all becomes a pull request.
+  await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
+  await page.getByRole('button', { name: 'Change this game' }).click()
+  await page.getByText('Nothing yet. When Claude is done').waitFor()
+  await page.locator('#wish').fill('Make the menu title say Fox Three')
+  await page.getByRole('button', { name: 'Open Claude' }).click()
+  await page.waitForFunction(() => !document.querySelector('#change[aria-busy]'))
+  const claude = new URL(await electron.evaluate(() => globalThis.opened))
+  assert.equal(claude.href.split('?')[0], 'claude://code/new')
+  const folder = claude.searchParams.get('folder')
+  assert.equal(folder, join(mine, 'fox-two'))
+  const start = join(folder, 'game/index.html')
+  writeFileSync(start, readFileSync(start, 'utf8').replace(/<h1([^>]*)>[^<]*/, '<h1$1>Fox Three'))
+  writeFileSync(join(folder, 'pull-request.md'), '## In one sentence\nThe menu says Fox Three.\n\n## What changed\n- A new title on the menu\n')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.locator('#change-files').getByText('index.html (changed)').waitFor()
+  assert.equal(await page.locator('#pr-sentence').inputValue(), 'The menu says Fox Three.')
+  const testing = electron.waitForEvent('window')
+  await page.getByRole('button', { name: 'Play your version' }).click()
+  const edited = await testing
+  await edited.waitForSelector('h1')
+  assert.match(await edited.locator('h1').first().textContent(), /Fox Three/)
+  await electron.evaluate(({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:'))
+    webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] })
+  })
+  await page.locator('#change-pictures img').waitFor()
+  assert.ok(existsSync(join(folder, 'pictures/after.jpg')))
+  await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith('game:')).destroy())
+  if (shots) {
+    await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = 0))
+    await page.screenshot({ path: join(shots, 'change.png') })
+  }
+  await page.getByRole('button', { name: 'Send PR' }).click()
+  await page.getByText('Fill in all three boxes first').waitFor()
+  await page.locator('#pr-proof').fill('Opened the menu and flew one round.')
+  if (shots) {
+    await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = dialog.scrollHeight))
+    await page.screenshot({ path: join(shots, 'send.png') })
+  }
+  await page.getByRole('button', { name: 'Send PR' }).click()
+  await page.getByRole('button', { name: 'Update pull request 12' }).waitFor()
+  assert.equal(sentPull.title, 'The menu says Fox Three')
+  // The repo's own check has to like the description the app wrote.
+  execFileSync(process.execPath, [join(app, '../scripts/check-pr.mjs')], { env: { ...process.env, PR_BODY: sentPull.body, CHANGED_FILES: 'games/fox-two/index.html' } })
+  await page.locator('#change .close').click()
+  await page.getByRole('button', { name: 'Keep changing it' }).waitFor()
   if (shots) {
     await page.setViewportSize({ width: 520, height: 900 })
     await page.screenshot({ path: join(shots, 'narrow.png') })
