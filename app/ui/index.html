@@ -59,16 +59,19 @@
     <section>
       <label for="wish">What do you want to change? Pick one small thing.</label>
       <textarea id="wish" rows="2" placeholder="Make the missiles leave a longer smoke trail"></textarea>
-      <div class="buttons"><button id="change-claude" class="go">Open Claude</button><button id="change-folder" class="quiet">Open the folder</button></div>
-      <p class="hint">Claude gets its own copy of the game, so nothing you do here can break the real one. Press send in Claude to start.</p>
+      <div class="buttons"><button id="change-claude" class="go">Open Claude</button></div>
+      <p class="hint">Press send in Claude, and it does the work on its own copy of the game. Nothing here can break the real one. Come back when it's done.</p>
     </section>
     <section>
       <h3>What's different so far</h3>
       <p id="change-count" role="status"></p>
-      <ul id="change-files"></ul>
+      <details id="change-details"><summary>See the files</summary>
+        <ul id="change-files"></ul>
+        <button id="change-folder" class="quiet">Open the folder, to use another AI app</button>
+      </details>
     </section>
     <section>
-      <h3>Play it and take pictures</h3>
+      <h3>Play it</h3>
       <p id="picture-hint" class="hint"></p>
       <div id="change-pictures"></div>
     </section>

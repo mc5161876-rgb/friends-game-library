@@ -75,7 +75,7 @@ test('sends a pull request with only the changed files, then updates it', async 
   await writeFile(at('game/js/hop.js'), 'hop(2)')
   await rm(at('game/.nojekyll'))
   await assert.rejects(changes.send('frogs', form), /picture/)
-  await writeFile(at('pictures/after.jpg'), 'after')
+  await changes.keepPicture('frogs', 'after', 'after', { version: await changes.version('frogs'), chosen: false })
   assert.equal(calls.length, 0)
   assert.equal(await changes.send('frogs', form), 12)
 
@@ -92,6 +92,9 @@ test('sends a pull request with only the changed files, then updates it', async 
   assert.deepEqual([pull.title, pull.head, pull.base], ['Frogs can double jump', branch, 'main'])
   assert.match(pull.body, new RegExp(`!\\[After\\]\\(https://github.com/me/lib/blob/proof/${branch}/after-\\w{8}.jpg\\?raw=true\\)`))
 
+  await writeFile(at('game/js/hop.js'), 'hop(3)')
+  await assert.rejects(changes.send('frogs', form), /Play your version/) // The old picture doesn't show these files.
+  await writeFile(at('game/js/hop.js'), 'hop(2)')
   const first = changes.get('frogs').head
   await changes.send('frogs', form)
   assert.equal(sent('POST pulls').length, 1)
@@ -102,7 +105,7 @@ test('sends a pull request with only the changed files, then updates it', async 
 test('picks up where it stopped when sending fails halfway', async () => {
   const { changes, github, calls, at } = await setUp()
   await writeFile(at('game/js/hop.js'), 'hop(2)')
-  await writeFile(at('pictures/after.jpg'), 'after')
+  await changes.keepPicture('frogs', 'after', 'after', { version: await changes.version('frogs'), chosen: false })
   github.failures = { 'POST pulls': [500], 'PATCH git/refs/heads/proof': [422] }
   await assert.rejects(changes.send('frogs', form), /GitHub said no/)
   assert.equal(await changes.send('frogs', form), 12)
@@ -112,11 +115,26 @@ test('picks up where it stopped when sending fails halfway', async () => {
 test('reads the draft Claude wrote, and forgets a change that was thrown away', async () => {
   const { changes, library, at } = await setUp()
   await writeFile(at('pull-request.md'), '## In one sentence\nFrogs hop **twice**.\n\n## What changed\n- Hops\n')
-  assert.deepEqual((await changes.look('frogs')).draft, { sentence: 'Frogs hop twice.', changed: '- Hops' })
+  assert.deepEqual((await changes.look('frogs')).draft, { sentence: 'Frogs hop twice.', changed: '- Hops', proof: '' })
   const dir = at('')
   await changes.throwAway('frogs')
   assert.equal(existsSync(dir), false)
   assert.deepEqual(library.state.changes, {})
+})
+
+test('keeps the picture someone chose, and says how long they really played', async () => {
+  const { changes, at } = await setUp()
+  await writeFile(at('game/js/hop.js'), 'hop(2)')
+  const version = await changes.version('frogs')
+  assert.equal(await changes.keepPicture('frogs', 'after', 'mine', { version, chosen: true }), true)
+  assert.equal(await changes.keepPicture('frogs', 'after', 'auto', { version, chosen: false }), false)
+  assert.equal(await readFile(at('pictures/after.jpg'), 'utf8'), 'mine')
+  await changes.countPlay('frogs', version, 70)
+  await changes.countPlay('frogs', version, 100)
+  assert.equal((await changes.look('frogs')).draft.proof, 'I played this version in the app for about 3 minutes.')
+  await writeFile(at('game/js/hop.js'), 'hop(3)')
+  const now = await changes.look('frogs')
+  assert.deepEqual([now.draft.proof, now.pictures], ['', {}])
 })
 
 test('never writes outside the folder', () => {

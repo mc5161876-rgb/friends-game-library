@@ -200,7 +200,10 @@ try {
   writeFileSync(start, readFileSync(start, 'utf8').replace(/<h1([^>]*)>[^<]*/, '<h1$1>Fox Three'))
   writeFileSync(join(folder, 'pull-request.md'), '## In one sentence\nThe menu says Fox Three.\n\n## What changed\n- A new title on the menu\n')
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await page.locator('#change-files').getByText('index.html (changed)').waitFor()
+  await page.locator('#change-count').getByText('1 file.').waitFor()
+  assert.equal(await page.locator('#change-files span').textContent(), 'index.html (changed)')
+  await page.getByRole('button', { name: 'Send PR' }).click()
+  await page.getByText('Fill in all three boxes first').waitFor()
   assert.equal(await page.locator('#pr-sentence').inputValue(), 'The menu says Fox Three.')
   const testing = electron.waitForEvent('window')
   await page.getByRole('button', { name: 'Play your version' }).click()
@@ -218,9 +221,7 @@ try {
     await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = 0))
     await page.screenshot({ path: join(shots, 'change.png') })
   }
-  await page.getByRole('button', { name: 'Send PR' }).click()
-  await page.getByText('Fill in all three boxes first').waitFor()
-  await page.locator('#pr-proof').fill('Opened the menu and flew one round.')
+  await page.waitForFunction(() => document.getElementById('pr-proof').value === 'I played this version in the app for less than a minute.')
   if (shots) {
     await page.locator('#change').evaluate((dialog) => (dialog.scrollTop = dialog.scrollHeight))
     await page.screenshot({ path: join(shots, 'send.png') })

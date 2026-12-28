@@ -126,17 +126,28 @@ async function playChange(slug, which) {
   const key = `${which}-${slug}`
   gameWindows.get(key)?.destroy() // It may be showing files from before the last edit.
   const { game: old } = changes.get(slug)
+  const version = which === 'before' ? 'old' : await changes.version(slug)
   const game = which === 'before' ? old : await changes.playable(slug)
-  await openGame({ key, slug, game, title: `${old.title}, ${which === 'before' ? 'the old version' : 'your version'}. Press ${PICTURE_KEY} to take a picture`, storage: key, takePicture: (window) => takePicture(window, slug, which) })
+  const take = (window, chosen) => takePicture(window, slug, which, { version, chosen })
+  const window = await openGame({ key, slug, game, title: `${old.title}, ${which === 'before' ? 'the old version' : 'your version'}. Press ${PICTURE_KEY} to pick the picture for your PR`, storage: key, takePicture: (window) => take(window, true) })
+  if (!window || window.isDestroyed()) return
+  const from = Date.now()
+  const timer = setInterval(() => take(window, false).catch(() => {}), PICTURE_EVERY)
+  window.on('closed', async () => {
+    clearInterval(timer)
+    if (which === 'after' && Object.hasOwn(changes.all, slug)) await changes.countPlay(slug, version, (Date.now() - from) / 1000)
+    home?.webContents.send('change', slug)
+  })
 }
 
 const PICTURE_KEY = process.platform === 'darwin' ? '⌘P' : 'Ctrl+P'
-async function takePicture(window, slug, which) {
+const PICTURE_EVERY = 15_000
+async function takePicture(window, slug, which, about) {
   const picture = await window.webContents.capturePage()
   const { width } = picture.getSize()
   if (!width) return
-  await writeFile(changes.picture(slug, which), (width > 1600 ? picture.resize({ width: 1600 }) : picture).toJPEG(85))
-  if (!window.isDestroyed()) window.setTitle('Got it. The picture is in the library app.')
+  const kept = await changes.keepPicture(slug, which, (width > 1600 ? picture.resize({ width: 1600 }) : picture).toJPEG(85), about)
+  if (kept && about.chosen && !window.isDestroyed()) window.setTitle('Got it. This picture goes on your PR.')
   home?.webContents.send('change', slug)
 }
 
@@ -205,7 +216,9 @@ async function openGame({ key, slug, game, title, storage, takePicture }) {
     const owner = library.people()[game.owner.toLowerCase()]?.name ?? game.owner
     throw new Error(`${game.title}'s server is offline. It may be waking up, so try again in a minute. If it stays offline, ${owner} needs to turn it back on.`)
   }
-  if (!window.isDestroyed()) window.show()
+  if (window.isDestroyed()) return null
+  window.show()
+  return window
 }
 
 function openHome() {
@@ -360,7 +373,7 @@ answer('change-throw-away', forGame(async (slug) => {
 }))
 answer('change-send', forGame(async (slug, form) => {
   const [sentence, changed, proof] = [words(form?.sentence), words(form?.changed), words(form?.proof)]
-  if (!sentence || !changed || !proof) throw new Error('Fill in all three boxes first, so the owner knows what they are looking at.')
+  if (!sentence || !changed || !proof) throw new Error('Fill in all three boxes first, so the owner knows what they are looking at. The app fills in the last one when you play your version.')
   await changes.send(slug, { sentence, changed, proof })
   refresh()
 }))

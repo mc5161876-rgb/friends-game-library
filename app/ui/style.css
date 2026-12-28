@@ -122,8 +122,10 @@ button:disabled { cursor: default; opacity: .6 }
 #change-finished { margin: 18px 0 }
 .hint { color: var(--soft); font-size: 15px }
 .warning { padding: 10px 14px; border-left: 6px solid var(--yolk); background: #fff6da }
-#change-files { display: grid; gap: 8px; max-height: 260px; padding: 0; overflow: auto; list-style: none }
+#change-details summary { cursor: pointer; font-weight: 700 }
+#change-files { display: grid; gap: 8px; margin-top: 10px; max-height: 260px; padding: 0; overflow: auto; list-style: none }
 #change-files li { display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere }
+#change-folder { margin-top: 14px; font-size: 15px }
 #change-files .quiet { flex: none; padding: 4px 10px; font-size: 15px }
 #change-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px }
 #change-pictures figure { display: grid; align-content: start; justify-items: start; gap: 8px }

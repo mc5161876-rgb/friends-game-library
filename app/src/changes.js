@@ -62,7 +62,8 @@ export class Changes {
     await mkdir(join(dir, 'pictures'), { recursive: true })
     await writeFile(join(dir, 'AGENTS.md'), RULES)
     await writeFile(join(dir, 'CLAUDE.md'), '@AGENTS.md\n')
-    this.all[slug] = { dir, game, branch: null, head: null, number: null }
+    // shots and played remember which version of the files they belong to, so an old picture can't be sent with newer changes.
+    this.all[slug] = { dir, game, branch: null, head: null, number: null, shots: {}, played: null }
     await this.library.save()
   }
 
@@ -98,11 +99,33 @@ export class Changes {
     const found = []
     for (const [path, file] of now) {
       const old = Object.hasOwn(game.files, path) ? game.files[path] : null
-      if (old && (await stat(file)).size === old.size && gitHash(await readFile(file)) === old.hash) continue
-      found.push({ path, did: old ? 'changed' : 'new' })
+      const hash = gitHash(await readFile(file))
+      if (hash !== old?.hash) found.push({ path, did: old ? 'changed' : 'new', hash })
     }
-    for (const path of Object.keys(game.files)) if (!now.has(path)) found.push({ path, did: 'deleted' })
+    for (const path of Object.keys(game.files)) if (!now.has(path)) found.push({ path, did: 'deleted', hash: null })
     return found.sort((a, b) => a.path.localeCompare(b.path))
+  }
+
+  // A short name for exactly these files. It changes with every edit.
+  async version(slug, files) {
+    return gitHash(Buffer.from(JSON.stringify(files ?? (await this.different(slug)))))
+  }
+
+  // The app takes pictures by itself while someone plays. One they took themselves is never replaced by those.
+  async keepPicture(slug, which, data, { version, chosen }) {
+    const change = this.get(slug)
+    const shot = change.shots[which]
+    if (!chosen && shot?.chosen && shot.version === version) return false
+    await writeFile(this.picture(slug, which), data)
+    change.shots[which] = { version, chosen }
+    await this.library.save()
+    return true
+  }
+
+  async countPlay(slug, version, seconds) {
+    const change = this.get(slug)
+    change.played = { version, seconds: seconds + (change.played?.version === version ? change.played.seconds : 0) }
+    await this.library.save()
   }
 
   // Puts one file back the way it was.
@@ -128,12 +151,19 @@ export class Changes {
     return join(this.get(slug).dir, 'pictures', `${which}.jpg`)
   }
 
+  // The old version never changes, but a picture of the new one only counts for the files it shows.
+  goodPictures(slug, version) {
+    const { shots } = this.get(slug)
+    return PICTURES.filter((which) => shots[which] && (which === 'before' || shots[which].version === version) && existsSync(this.picture(slug, which)))
+  }
+
   async look(slug) {
     const change = this.get(slug)
     const files = await this.different(slug)
     const draft = readSections(await readFile(join(change.dir, 'pull-request.md'), 'utf8').catch(() => ''))
+    const version = await this.version(slug, files)
     const pictures = {}
-    for (const which of PICTURES) {
+    for (const which of this.goodPictures(slug, version)) {
       const data = await readFile(this.picture(slug, which)).catch(() => null)
       if (data) pictures[which] = `data:image/jpeg;base64,${data.toString('base64')}`
     }
@@ -144,7 +174,7 @@ export class Changes {
       files, pictures, number,
       many: files.length > MANY_FILES,
       finished: pull && pull.state !== 'open' ? (pull.merged ? 'merged' : 'closed') : null,
-      draft: { sentence: plain(draft['in one sentence'] ?? ''), changed: plain(draft['what changed'] ?? '') },
+      draft: { sentence: plain(draft['in one sentence'] ?? ''), changed: plain(draft['what changed'] ?? ''), proof: change.played?.version === version ? played(change.played.seconds) : '' },
     }
   }
 
@@ -165,8 +195,8 @@ export class Changes {
     const now = await this.files(slug)
     for (const { path } of files)
       if (now.has(path) && (await stat(now.get(path))).size > MAX_MB * 1024 * 1024) throw new Error(`${path} is too big. Keep each file under ${MAX_MB} MB.`)
-    const pictures = PICTURES.filter((which) => existsSync(this.picture(slug, which)))
-    if (!pictures.includes('after')) throw new Error('Take a picture of your version first.')
+    const pictures = this.goodPictures(slug, await this.version(slug, files))
+    if (!pictures.includes('after')) throw new Error('Play your version first. The app takes a picture while you play.')
     await this.playable(slug)
 
     const headline = sentence.replace(/\s+/g, ' ').replace(/\.$/, '')
@@ -226,6 +256,12 @@ export class Changes {
     }
     return items.map(({ path }, index) => `![${pictures[index] === 'before' ? 'Before' : 'After'}](https://github.com/${this.library.repo}/blob/proof/${path}?raw=true)`)
   }
+}
+
+// Only says what the app measured.
+function played(seconds) {
+  const minutes = Math.round(seconds / 60)
+  return `I played this version in the app for ${minutes < 1 ? 'less than a minute' : minutes === 1 ? 'about a minute' : `about ${minutes} minutes`}.`
 }
 
 // Windows reads some names as other places, such as "..\\file". Those never get written.

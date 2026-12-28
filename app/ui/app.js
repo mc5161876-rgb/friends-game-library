@@ -237,6 +237,7 @@ async function openChange(game) {
     draw()
     if (problem) return
   }
+  $('change-details').open = false
   change = { slug: game.slug, title: game.title, files: [], pictures: {}, loading: true }
   $('wish').value = ''
   for (const id of Object.values(FIELDS)) {
@@ -279,6 +280,7 @@ function drawChange() {
   $('change-finished').textContent = finished === 'merged' ? `Pull request ${number} was merged. Everyone plays your change now.` : `Pull request ${number} was closed without merging.`
   $('change-count').className = many ? 'warning' : ''
   $('change-count').textContent = loading ? 'Looking' : !files.length ? 'Nothing yet. When Claude is done, come back here.' : many ? `${count}. That's a lot for one small change. Ask Claude to put back everything you didn't ask for.` : `${count}. Everything else in the game is untouched.`
+  if (many) $('change-details').open = true
   $('change-files').replaceChildren(...files.map((file) => {
     const row = make('li')
     const back = make('button', 'quiet', 'Put back')
@@ -287,16 +289,16 @@ function drawChange() {
     row.append(make('span', '', `${file.path} (${file.did})`), back)
     return row
   }))
-  $('picture-hint').textContent = `While you play, press ${navigator.platform.startsWith('Mac') ? '⌘P' : 'Ctrl+P'} to take a picture. Friends see both on your PR.`
-  $('change-pictures').replaceChildren(...[['before', 'Play the old version', 'Before'], ['after', 'Play your version', 'After']].map(([which, words, label]) => {
+  $('picture-hint').textContent = `While you play, the app takes a picture for your PR. Press ${navigator.platform.startsWith('Mac') ? '⌘P' : 'Ctrl+P'} to pick the moment yourself. The old version is only for comparing, so you can skip it.`
+  $('change-pictures').replaceChildren(...[['after', 'Play your version', 'After'], ['before', 'Play the old version', 'Before']].map(([which, words, label]) => {
     const figure = make('figure')
     if (pictures[which]) {
       const image = make('img')
       image.src = pictures[which]
       image.alt = label
       figure.append(image)
-    } else figure.append(make('p', 'no-picture', `No "${label.toLowerCase()}" picture yet`))
-    const button = make('button', 'quiet', words)
+    } else figure.append(make('p', 'no-picture', which === 'after' ? 'Play your version to get a picture' : 'No picture of the old version yet'))
+    const button = make('button', which === 'after' && files.length ? 'go' : 'quiet', words)
     button.onclick = () => doChange((slug) => window.library.change.play(slug, which))
     figure.append(make('figcaption', '', label), button)
     return figure
