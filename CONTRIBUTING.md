@@ -1,0 +1,65 @@
+# How to add or change a game
+
+Nothing you do here can break someone's game. Every change waits for the game's owner to approve it.
+
+## The words you'll see
+
+| Word | What it means |
+|---|---|
+| **Repo** | The shared folder on GitHub that holds all the games. |
+| **Main** | The official version, the one everyone plays. |
+| **Branch** | Your own copy of the repo, where you can try things safely. |
+| **Commit** | A saved step on your branch, with a short note about what you changed. |
+| **Pull request (PR)** | You asking, "Can you add my changes to main?" |
+| **Review** | The owner looks at your PR, then approves it or asks for changes. |
+| **Merge** | Your changes become part of main, and everyone gets them. |
+
+The order is always the same: make a **branch**, **commit** your changes, open a **pull request**, get a **review**, then **merge**.
+
+## Add your game
+
+1. Make a new folder inside `games`. Use lowercase letters and dashes, like `space-frogs`.
+2. Put your game's files in it. It has to be a game that runs in a web browser.
+3. Add a picture of the game, such as `cover.webp` or `cover.png`.
+4. Add a file called `game.json`:
+
+```json
+{
+  "title": "Space Frogs",
+  "owner": "your-github-name",
+  "description": "One or two sentences about the game.",
+  "cover": "cover.webp",
+  "start": "index.html"
+}
+```
+
+5. Open a pull request.
+
+If your game is already online, use `"url": "https://..."` in place of `"start"`. You can also add `"source"` with a link to its code.
+
+## Change someone's game
+
+Make a branch, change the files in that game's folder, play it to make sure it works, and open a pull request. Change one thing at a time, so it's easy to review.
+
+Breakline's code is in [its own repo](https://github.com/mc5161876-rgb/breakline), so open pull requests for it there.
+
+## Show what you did
+
+Every pull request says what players will notice, and shows it with pictures. The form asks for:
+
+- one sentence about the change
+- before and after screenshots, or a short clip
+- what you played to make sure it works
+
+If you use an AI agent such as Claude, ask it to write this part. [AGENTS.md](AGENTS.md) tells it how. Read it before you send it, to make sure it's true.
+
+## After you open a pull request
+
+- Two checks run by themselves. **check-games** looks at the game's files, and **check-pr** looks at your description. If one shows a red ✗, open it to read what to fix.
+- Talk about the change in the PR's comments. Questions are welcome.
+- The owner reviews your PR. If they ask for changes, commit the fixes to the same branch and the PR updates itself.
+- Once it's approved, it can be merged.
+
+## Before you share
+
+This repo is meant to be public, so don't add passwords, API keys, private information, or art and music you don't have permission to share.
