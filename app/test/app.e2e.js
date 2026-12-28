@@ -84,7 +84,8 @@ const server = createServer(async (request, response) => {
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
-// Test computers have no graphics card, so draw in software. Macs have a pretend one that works better.
+// Test computers have no graphics card, so draw in software. Macs can't do that here: newer ones have a pretend card, and Intel ones can't draw 3D at all.
+const no3D = process.platform === 'darwin' && process.arch === 'x64'
 const drawing = process.platform === 'darwin' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
 const electron = await _electron.launch({
   executablePath: require('electron'),
@@ -163,7 +164,8 @@ try {
   const game = await opened
   game.on('console', (message) => message.type() === 'error' && console.log('Game:', message.text()))
   game.on('pageerror', (error) => console.log('Game:', error.message))
-  await game.waitForFunction(() => document.body.dataset.state === 'menu', null, { timeout: 90_000 }).catch(async (error) => {
+  if (no3D) await game.getByText('This game needs WebGL 2').waitFor({ timeout: 90_000 }) // The game's files all arrived, and it says why it can't go on.
+  else await game.waitForFunction(() => document.body.dataset.state === 'menu', null, { timeout: 90_000 }).catch(async (error) => {
     console.log('Game stuck at:', await game.locator('#step').textContent())
     throw error
   })
