@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'push' && 1 || 2 }} # One at a time for releases, so both installers join the same draft.
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel] # GitHub often runs out of its newer Macs. This one builds the app for both kinds of Mac.
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
