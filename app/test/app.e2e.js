@@ -39,8 +39,8 @@ const server = createServer((request, response) => {
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
-// Test computers have no graphics card, so draw in software. Macs have a pretend one that works better.
-const drawing = process.platform === 'darwin' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+// Test computers have no graphics card, so draw in software. Newer Macs have a pretend one that works better.
+const drawing = process.platform === 'darwin' && process.arch === 'arm64' ? [] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
 const electron = await _electron.launch({
   executablePath: require('electron'),
   args: ['--no-sandbox', ...drawing, app],
