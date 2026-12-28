@@ -1,0 +1,52 @@
+{
+  "name": "friends-game-library",
+  "productName": "Friends Game Library",
+  "version": "0.1.0",
+  "description": "Play and share games made by friends",
+  "author": "mc5161876-rgb",
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "io.github.mc5161876-rgb.friends-game-library",
+    "files": [
+      "src",
+      "ui",
+      "package.json"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "mc5161876-rgb",
+      "repo": "friends-game-library",
+      "releaseType": "draft"
+    },
+    "win": {
+      "target": "nsis",
+      "artifactName": "Friends-Game-Library-Setup.${ext}"
+    },
+    "mac": {
+      "target": {
+        "target": "dmg",
+        "arch": "universal"
+      },
+      "category": "public.app-category.games",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "Friends-Game-Library.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/grandstander": "^6.0.1",
+    "@fontsource/atkinson-hyperlegible": "^6.0.0",
+    "electron-updater": "^6.8.11"
+  }
+}
